@@ -14,24 +14,26 @@ import (
 	"time"
 	"unsafe"
 
+	"elr.local/database"
 	"gopkg.in/yaml.v2"
 )
 
 // Runtime represents the core runtime of ELR
 type Runtime struct {
-	Config             *Config
-	Platform           Platform
-	Containers         map[string]*Container
-	RunningSandboxes   map[string]interface{}
-	ContainerMutex     sync.RWMutex
-	RunningSandboxMutex   sync.RWMutex
-	Plugins            map[string]Plugin
-	PluginMutex        sync.RWMutex
-	NetworkManager     *NetworkManager
-	TokenManager       *TokenManager
-	AdminManager       *AdminManager
-	Stopped            bool
-	StopCh             chan struct{}
+	Config              *Config
+	Platform            Platform
+	Containers          map[string]*Container
+	RunningSandboxes    map[string]interface{}
+	ContainerMutex      sync.RWMutex
+	RunningSandboxMutex sync.RWMutex
+	Plugins             map[string]Plugin
+	PluginMutex         sync.RWMutex
+	NetworkManager      *NetworkManager
+	DBManager           *database.DatabaseManager
+	TokenManager        *TokenManager
+	AdminManager        *AdminManager
+	Stopped             bool
+	StopCh              chan struct{}
 }
 
 // Config represents the runtime configuration
@@ -56,9 +58,9 @@ type Config struct {
 		} `yaml:"darwin"`
 	} `yaml:"platform"`
 	Network struct {
-		Enable  bool   `yaml:"enable"`
-		Bridge  string `yaml:"bridge"`
-		Subnet  string `yaml:"subnet"`
+		Enable bool   `yaml:"enable"`
+		Bridge string `yaml:"bridge"`
+		Subnet string `yaml:"subnet"`
 		// API服务端口配置
 		APIPorts struct {
 			DesktopAPI int `yaml:"desktop_api"`
@@ -72,12 +74,12 @@ type Config struct {
 		BaseDir string `yaml:"base_dir"`
 	} `yaml:"storage"`
 	FileDirectories map[string]string `yaml:"file_directories"` // File type to directory mapping
-	Languages map[string]struct {
+	Languages       map[string]struct {
 		Enable  bool   `yaml:"enable"`
 		Runtime string `yaml:"runtime"`
 	} `yaml:"languages"`
 	PythonVersions map[string]string `yaml:"python_versions"` // Python version to installation path mapping
-	Resources struct {
+	Resources      struct {
 		Types map[string]struct {
 			Enable bool   `yaml:"enable"`
 			Dir    string `yaml:"dir"`
@@ -181,12 +183,12 @@ func (p *WindowsPlatform) Cleanup() error {
 // CreateContainer creates a new container for Windows
 func (p *WindowsPlatform) CreateContainer(c *Container) error {
 	fmt.Printf("Creating container %s on Windows...\n", c.ID)
-	
+
 	// Create container directory structure
 	if err := p.createContainerDirs(c); err != nil {
 		return fmt.Errorf("failed to create container directories: %v", err)
 	}
-	
+
 	// Create file system isolation based on configuration
 	isolationType := p.Config.IsolationType
 	switch isolationType {
@@ -235,12 +237,12 @@ func (p *WindowsPlatform) CreateContainer(c *Container) error {
 			return fmt.Errorf("failed to setup file system isolation: %v", err)
 		}
 	}
-	
+
 	// Set up network isolation
 	if err := p.setupNetworkIsolation(c); err != nil {
 		return fmt.Errorf("failed to setup network isolation: %v", err)
 	}
-	
+
 	return nil
 }
 
@@ -251,19 +253,19 @@ func (p *WindowsPlatform) createContainerDirs(c *Container) error {
 	if err := os.MkdirAll(rootDir, 0755); err != nil {
 		return err
 	}
-	
+
 	// Create standard directories
 	dirs := []string{
 		"bin", "etc", "home", "lib", "lib64", "proc", "sys", "tmp", "usr", "var",
 	}
-	
+
 	for _, dir := range dirs {
 		dirPath := filepath.Join(rootDir, dir)
 		if err := os.MkdirAll(dirPath, 0755); err != nil {
 			return err
 		}
 	}
-	
+
 	return nil
 }
 
@@ -272,28 +274,28 @@ func (p *WindowsPlatform) setupFileSystemIsolation(c *Container) error {
 	// For Windows, we'll create a basic file system structure
 	// In a real implementation, this would use Windows-specific isolation mechanisms
 	rootDir := filepath.Join(c.Dir, "rootfs")
-	
+
 	// Create a simple hosts file
 	hostsFile := filepath.Join(rootDir, "etc", "hosts")
 	hostsContent := "127.0.0.1 localhost\n::1 localhost\n"
 	if err := os.WriteFile(hostsFile, []byte(hostsContent), 0644); err != nil {
 		return err
 	}
-	
+
 	// Create a simple passwd file
 	passwdFile := filepath.Join(rootDir, "etc", "passwd")
 	passwdContent := "root:x:0:0:root:/root:/bin/sh\n"
 	if err := os.WriteFile(passwdFile, []byte(passwdContent), 0644); err != nil {
 		return err
 	}
-	
+
 	return nil
 }
 
 // StartContainer starts a container for Windows
 func (p *WindowsPlatform) StartContainer(c *Container) error {
 	fmt.Printf("Starting container %s on Windows...\n", c.ID)
-	
+
 	// Start container based on configuration
 	isolationType := p.Config.IsolationType
 	switch isolationType {
@@ -313,12 +315,12 @@ func (p *WindowsPlatform) StartContainer(c *Container) error {
 					if err != nil {
 						return fmt.Errorf("failed to create job object: %v", err)
 					}
-					
+
 					// Set job object limits
 					if err := p.setJobObjectLimits(jobHandle, 100, 512); err != nil { // 100% CPU, 512MB memory
 						return fmt.Errorf("failed to set job object limits: %v", err)
 					}
-					
+
 					// Create process for container
 					if err := p.createContainerProcess(c, jobHandle); err != nil {
 						return fmt.Errorf("failed to create container process: %v", err)
@@ -339,12 +341,12 @@ func (p *WindowsPlatform) StartContainer(c *Container) error {
 				if err != nil {
 					return fmt.Errorf("failed to create job object: %v", err)
 				}
-				
+
 				// Set job object limits
 				if err := p.setJobObjectLimits(jobHandle, 100, 512); err != nil { // 100% CPU, 512MB memory
 					return fmt.Errorf("failed to set job object limits: %v", err)
 				}
-				
+
 				// Create process for container
 				if err := p.createContainerProcess(c, jobHandle); err != nil {
 					return fmt.Errorf("failed to create container process: %v", err)
@@ -361,12 +363,12 @@ func (p *WindowsPlatform) StartContainer(c *Container) error {
 			if err != nil {
 				return fmt.Errorf("failed to create job object: %v", err)
 			}
-			
+
 			// Set job object limits
 			if err := p.setJobObjectLimits(jobHandle, 100, 512); err != nil { // 100% CPU, 512MB memory
 				return fmt.Errorf("failed to set job object limits: %v", err)
 			}
-			
+
 			// Create process for container
 			if err := p.createContainerProcess(c, jobHandle); err != nil {
 				return fmt.Errorf("failed to create container process: %v", err)
@@ -379,25 +381,25 @@ func (p *WindowsPlatform) StartContainer(c *Container) error {
 		if err != nil {
 			return fmt.Errorf("failed to create job object: %v", err)
 		}
-		
+
 		// Set job object limits
 		if err := p.setJobObjectLimits(jobHandle, 100, 512); err != nil { // 100% CPU, 512MB memory
 			return fmt.Errorf("failed to set job object limits: %v", err)
 		}
-		
+
 		// Create process for container
 		if err := p.createContainerProcess(c, jobHandle); err != nil {
 			return fmt.Errorf("failed to create container process: %v", err)
 		}
 	}
-	
+
 	return nil
 }
 
 // StopContainer stops a container for Windows
 func (p *WindowsPlatform) StopContainer(c *Container) error {
 	fmt.Printf("Stopping container %s on Windows...\n", c.ID)
-	
+
 	// Stop container based on configuration
 	isolationType := p.Config.IsolationType
 	switch isolationType {
@@ -426,7 +428,7 @@ func (p *WindowsPlatform) StopContainer(c *Container) error {
 		// For basic isolation, we'll just simulate stopping the process
 		// In a real implementation, we would terminate the job object
 	}
-	
+
 	return nil
 }
 
@@ -447,7 +449,7 @@ func (p *WindowsPlatform) UnpauseContainer(c *Container) error {
 // DeleteContainer deletes a container for Windows
 func (p *WindowsPlatform) DeleteContainer(c *Container) error {
 	fmt.Printf("Deleting container %s on Windows...\n", c.ID)
-	
+
 	// Delete container based on configuration
 	isolationType := p.Config.IsolationType
 	switch isolationType {
@@ -471,13 +473,13 @@ func (p *WindowsPlatform) DeleteContainer(c *Container) error {
 		$appContainerName = "%s"
 		Remove-AppContainer -Name $appContainerName -ErrorAction SilentlyContinue
 		`, c.ID)
-		
+
 		// Save PowerShell script to file
 		psScriptPath := filepath.Join(c.Dir, "delete-appcontainer.ps1")
 		if err := os.WriteFile(psScriptPath, []byte(psScript), 0644); err != nil {
 			fmt.Printf("Warning: Failed to write PowerShell script: %v\n", err)
 		}
-		
+
 		// Execute PowerShell script
 		cmd := exec.Command("powershell", "-ExecutionPolicy", "Bypass", "-File", psScriptPath)
 		output, err := cmd.CombinedOutput()
@@ -489,12 +491,12 @@ func (p *WindowsPlatform) DeleteContainer(c *Container) error {
 		// For basic isolation, we'll just simulate deleting the container
 		// In a real implementation, we would delete the container directory
 	}
-	
+
 	// Delete container directory
 	if err := os.RemoveAll(c.Dir); err != nil {
 		fmt.Printf("Warning: Failed to delete container directory: %v\n", err)
 	}
-	
+
 	return nil
 }
 
@@ -503,21 +505,21 @@ func (p *WindowsPlatform) SetupFileSystemIsolation(c *Container) error {
 	// For Windows, we'll create a basic file system structure
 	// In a real implementation, this would use Windows-specific isolation mechanisms
 	rootDir := filepath.Join(c.Dir, "rootfs")
-	
+
 	// Create a simple hosts file
 	hostsFile := filepath.Join(rootDir, "etc", "hosts")
 	hostsContent := "127.0.0.1 localhost\n::1 localhost\n"
 	if err := os.WriteFile(hostsFile, []byte(hostsContent), 0644); err != nil {
 		return err
 	}
-	
+
 	// Create a simple passwd file
 	passwdFile := filepath.Join(rootDir, "etc", "passwd")
 	passwdContent := "root:x:0:0:root:/root:/bin/sh\n"
 	if err := os.WriteFile(passwdFile, []byte(passwdContent), 0644); err != nil {
 		return err
 	}
-	
+
 	return nil
 }
 
@@ -559,18 +561,18 @@ func (p *WindowsPlatform) createContainerProcess(c *Container, jobHandle syscall
 	if command == "" {
 		command = "cmd.exe"
 	}
-	
+
 	// Create process using os/exec instead of syscall to avoid undefined constants
 	cmd := exec.Command(command, c.Args...)
-	
+
 	// Start the process
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	
+
 	// Store the process ID in the container
 	c.PID = cmd.Process.Pid
-	
+
 	return nil
 }
 
@@ -583,34 +585,34 @@ func (p *WindowsPlatform) setupNetworkIsolation(c *Container) error {
 	}
 
 	fmt.Printf("Setting up network isolation for container %s...\n", c.ID)
-	
+
 	// For Windows, we'll create a basic network configuration
 	// In a real implementation, this would use Windows-specific network isolation mechanisms
-	
+
 	// Create network configuration directory
 	networkDir := filepath.Join(c.Dir, "network")
 	if err := os.MkdirAll(networkDir, 0755); err != nil {
 		return err
 	}
-	
+
 	// Create network configuration file
 	networkConfig := filepath.Join(networkDir, "config.json")
 	configContent := map[string]interface{}{
-		"container_id": c.ID,
-		"network_mode": "nat",
-		"ip_address": fmt.Sprintf("172.16.0.%d", (c.PID % 254) + 1),
+		"container_id":  c.ID,
+		"network_mode":  "nat",
+		"ip_address":    fmt.Sprintf("172.16.0.%d", (c.PID%254)+1),
 		"port_mappings": []map[string]interface{}{},
 	}
-	
+
 	configJSON, err := json.MarshalIndent(configContent, "", "  ")
 	if err != nil {
 		return err
 	}
-	
+
 	if err := os.WriteFile(networkConfig, configJSON, 0644); err != nil {
 		return err
 	}
-	
+
 	return nil
 }
 
@@ -647,12 +649,12 @@ func (p *WindowsPlatform) checkWindowsContainer() error {
 // setupWindowsContainerIsolation sets up Windows Container isolation
 func (p *WindowsPlatform) setupWindowsContainerIsolation(c *Container) error {
 	fmt.Printf("Setting up Windows Container isolation for container %s...\n", c.ID)
-	
+
 	// Check if Windows Container feature is available
 	if err := p.checkWindowsContainer(); err != nil {
 		return fmt.Errorf("Windows Container feature not available: %v", err)
 	}
-	
+
 	// Create Windows Container configuration
 	containerConfig := map[string]interface{}{
 		"id":      c.ID,
@@ -662,18 +664,18 @@ func (p *WindowsPlatform) setupWindowsContainerIsolation(c *Container) error {
 		"args":    c.Args,
 		"env":     c.Env,
 	}
-	
+
 	// Save container configuration
 	configPath := filepath.Join(c.Dir, "container.json")
 	configJSON, err := json.MarshalIndent(containerConfig, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal container config: %v", err)
 	}
-	
+
 	if err := os.WriteFile(configPath, configJSON, 0644); err != nil {
 		return fmt.Errorf("failed to write container config: %v", err)
 	}
-	
+
 	// Create Windows Container using PowerShell and Windows Container API
 	// Note: This uses the Windows Container API directly without Docker dependency
 	psScript := fmt.Sprintf(`
@@ -692,13 +694,13 @@ func (p *WindowsPlatform) setupWindowsContainerIsolation(c *Container) error {
 	# Return the container ID
 	Write-Output $containerId
 	`, c.ID, c.Image)
-	
+
 	// Save PowerShell script to file
 	psScriptPath := filepath.Join(c.Dir, "create-container.ps1")
 	if err := os.WriteFile(psScriptPath, []byte(psScript), 0644); err != nil {
 		return fmt.Errorf("failed to write PowerShell script: %v", err)
 	}
-	
+
 	// Execute PowerShell script
 	cmd := exec.Command("powershell", "-ExecutionPolicy", "Bypass", "-File", psScriptPath)
 	output, err := cmd.CombinedOutput()
@@ -708,14 +710,14 @@ func (p *WindowsPlatform) setupWindowsContainerIsolation(c *Container) error {
 		// Fallback to WSL isolation if Windows Container is not available
 		return p.setupWSLIsolation(c)
 	}
-	
+
 	return nil
 }
 
 // startWindowsContainer starts a Windows Container
 func (p *WindowsPlatform) startWindowsContainer(c *Container) error {
 	fmt.Printf("Starting Windows Container %s...\n", c.ID)
-	
+
 	// Start Windows Container using PowerShell and Windows Container API
 	psScript := fmt.Sprintf(`
 	# Import the container module
@@ -734,13 +736,13 @@ func (p *WindowsPlatform) startWindowsContainer(c *Container) error {
 	# Return the PID
 	Write-Output $pid
 	`, c.ID)
-	
+
 	// Save PowerShell script to file
 	psScriptPath := filepath.Join(c.Dir, "start-container.ps1")
 	if err := os.WriteFile(psScriptPath, []byte(psScript), 0644); err != nil {
 		return fmt.Errorf("failed to write PowerShell script: %v", err)
 	}
-	
+
 	// Execute PowerShell script
 	cmd := exec.Command("powershell", "-ExecutionPolicy", "Bypass", "-File", psScriptPath)
 	output, err := cmd.CombinedOutput()
@@ -750,7 +752,7 @@ func (p *WindowsPlatform) startWindowsContainer(c *Container) error {
 		// Fallback to WSL isolation if Windows Container is not available
 		return p.startWSLContainer(c)
 	}
-	
+
 	// Parse PID
 	var pid int
 	if _, err := fmt.Sscanf(string(output), "%d", &pid); err != nil {
@@ -758,7 +760,7 @@ func (p *WindowsPlatform) startWindowsContainer(c *Container) error {
 		// Fallback to WSL isolation if Windows Container is not available
 		return p.startWSLContainer(c)
 	}
-	
+
 	c.PID = pid
 	return nil
 }
@@ -766,7 +768,7 @@ func (p *WindowsPlatform) startWindowsContainer(c *Container) error {
 // stopWindowsContainer stops a Windows Container
 func (p *WindowsPlatform) stopWindowsContainer(c *Container) error {
 	fmt.Printf("Stopping Windows Container %s...\n", c.ID)
-	
+
 	// Stop Windows Container using PowerShell and Windows Container API
 	psScript := fmt.Sprintf(`
 	# Import the container module
@@ -778,13 +780,13 @@ func (p *WindowsPlatform) stopWindowsContainer(c *Container) error {
 	# Stop the container
 	Stop-Container -Container $container -ErrorAction Stop
 	`, c.ID)
-	
+
 	// Save PowerShell script to file
 	psScriptPath := filepath.Join(c.Dir, "stop-container.ps1")
 	if err := os.WriteFile(psScriptPath, []byte(psScript), 0644); err != nil {
 		return fmt.Errorf("failed to write PowerShell script: %v", err)
 	}
-	
+
 	// Execute PowerShell script
 	cmd := exec.Command("powershell", "-ExecutionPolicy", "Bypass", "-File", psScriptPath)
 	output, err := cmd.CombinedOutput()
@@ -792,14 +794,14 @@ func (p *WindowsPlatform) stopWindowsContainer(c *Container) error {
 		fmt.Printf("Warning: Failed to stop Windows Container: %v\n", err)
 		fmt.Printf("Output: %s\n", string(output))
 	}
-	
+
 	return nil
 }
 
 // deleteWindowsContainer deletes a Windows Container
 func (p *WindowsPlatform) deleteWindowsContainer(c *Container) error {
 	fmt.Printf("Deleting Windows Container %s...\n", c.ID)
-	
+
 	// Delete Windows Container using PowerShell and Windows Container API
 	psScript := fmt.Sprintf(`
 	# Import the container module
@@ -816,13 +818,13 @@ func (p *WindowsPlatform) deleteWindowsContainer(c *Container) error {
 	# Delete the container
 	Remove-Container -Container $container -ErrorAction Stop
 	`, c.ID)
-	
+
 	// Save PowerShell script to file
 	psScriptPath := filepath.Join(c.Dir, "delete-container.ps1")
 	if err := os.WriteFile(psScriptPath, []byte(psScript), 0644); err != nil {
 		return fmt.Errorf("failed to write PowerShell script: %v", err)
 	}
-	
+
 	// Execute PowerShell script
 	cmd := exec.Command("powershell", "-ExecutionPolicy", "Bypass", "-File", psScriptPath)
 	output, err := cmd.CombinedOutput()
@@ -830,19 +832,19 @@ func (p *WindowsPlatform) deleteWindowsContainer(c *Container) error {
 		fmt.Printf("Warning: Failed to delete Windows Container: %v\n", err)
 		fmt.Printf("Output: %s\n", string(output))
 	}
-	
+
 	return nil
 }
 
 // setupWSLIsolation sets up WSL isolation
 func (p *WindowsPlatform) setupWSLIsolation(c *Container) error {
 	fmt.Printf("Setting up WSL isolation for container %s...\n", c.ID)
-	
+
 	// Check if WSL is available
 	if err := p.checkWSL(); err != nil {
 		return fmt.Errorf("WSL not available: %v", err)
 	}
-	
+
 	// Create WSL configuration
 	wslConfig := map[string]interface{}{
 		"id":      c.ID,
@@ -852,18 +854,18 @@ func (p *WindowsPlatform) setupWSLIsolation(c *Container) error {
 		"args":    c.Args,
 		"env":     c.Env,
 	}
-	
+
 	// Save WSL configuration
 	configPath := filepath.Join(c.Dir, "wsl-config.json")
 	configJSON, err := json.MarshalIndent(wslConfig, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal WSL config: %v", err)
 	}
-	
+
 	if err := os.WriteFile(configPath, configJSON, 0644); err != nil {
 		return fmt.Errorf("failed to write WSL config: %v", err)
 	}
-	
+
 	// Create WSL distribution using wsl.exe
 	// Note: This creates a new WSL distribution for the container
 	cmd := exec.Command("wsl", "--import", c.ID, c.Dir, c.Image)
@@ -874,34 +876,34 @@ func (p *WindowsPlatform) setupWSLIsolation(c *Container) error {
 		// Fallback to AppContainers isolation if WSL is not available
 		return p.setupAppContainerIsolation(c)
 	}
-	
+
 	return nil
 }
 
 // startWSLContainer starts a WSL container
 func (p *WindowsPlatform) startWSLContainer(c *Container) error {
 	fmt.Printf("Starting WSL container %s...\n", c.ID)
-	
+
 	// Start WSL container using wsl.exe
 	cmd := exec.Command("wsl", "-d", c.ID, c.Command)
-	
+
 	// Start the process
 	if err := cmd.Start(); err != nil {
 		fmt.Printf("Warning: Failed to start WSL container: %v\n", err)
 		// Fallback to AppContainers isolation if WSL is not available
 		return p.startAppContainer(c)
 	}
-	
+
 	// Store the process ID in the container
 	c.PID = cmd.Process.Pid
-	
+
 	return nil
 }
 
 // setupAppContainerIsolation sets up AppContainers isolation
 func (p *WindowsPlatform) setupAppContainerIsolation(c *Container) error {
 	fmt.Printf("Setting up AppContainers isolation for container %s...\n", c.ID)
-	
+
 	// Create AppContainer configuration
 	appContainerConfig := map[string]interface{}{
 		"id":      c.ID,
@@ -910,18 +912,18 @@ func (p *WindowsPlatform) setupAppContainerIsolation(c *Container) error {
 		"args":    c.Args,
 		"env":     c.Env,
 	}
-	
+
 	// Save AppContainer configuration
 	configPath := filepath.Join(c.Dir, "appcontainer-config.json")
 	configJSON, err := json.MarshalIndent(appContainerConfig, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal AppContainer config: %v", err)
 	}
-	
+
 	if err := os.WriteFile(configPath, configJSON, 0644); err != nil {
 		return fmt.Errorf("failed to write AppContainer config: %v", err)
 	}
-	
+
 	// Create AppContainer using PowerShell
 	psScript := fmt.Sprintf(`
 	# Create AppContainer
@@ -931,13 +933,13 @@ func (p *WindowsPlatform) setupAppContainerIsolation(c *Container) error {
 	# Return the AppContainer SID
 	Write-Output $appContainerSid
 	`, c.ID)
-	
+
 	// Save PowerShell script to file
 	psScriptPath := filepath.Join(c.Dir, "create-appcontainer.ps1")
 	if err := os.WriteFile(psScriptPath, []byte(psScript), 0644); err != nil {
 		return fmt.Errorf("failed to write PowerShell script: %v", err)
 	}
-	
+
 	// Execute PowerShell script
 	cmd := exec.Command("powershell", "-ExecutionPolicy", "Bypass", "-File", psScriptPath)
 	output, err := cmd.CombinedOutput()
@@ -947,14 +949,14 @@ func (p *WindowsPlatform) setupAppContainerIsolation(c *Container) error {
 		// Fallback to basic isolation if AppContainers is not available
 		return p.setupFileSystemIsolation(c)
 	}
-	
+
 	return nil
 }
 
 // startAppContainer starts an AppContainer
 func (p *WindowsPlatform) startAppContainer(c *Container) error {
 	fmt.Printf("Starting AppContainer %s...\n", c.ID)
-	
+
 	// Start AppContainer using PowerShell
 	psScript := fmt.Sprintf(`
 	# Start process in AppContainer
@@ -968,13 +970,13 @@ func (p *WindowsPlatform) startAppContainer(c *Container) error {
 	# Return the process ID
 	Write-Output $process.Id
 	`, c.ID, c.Command, strings.Join(c.Args, " "))
-	
+
 	// Save PowerShell script to file
 	psScriptPath := filepath.Join(c.Dir, "start-appcontainer.ps1")
 	if err := os.WriteFile(psScriptPath, []byte(psScript), 0644); err != nil {
 		return fmt.Errorf("failed to write PowerShell script: %v", err)
 	}
-	
+
 	// Execute PowerShell script
 	cmd := exec.Command("powershell", "-ExecutionPolicy", "Bypass", "-File", psScriptPath)
 	output, err := cmd.CombinedOutput()
@@ -984,7 +986,7 @@ func (p *WindowsPlatform) startAppContainer(c *Container) error {
 		// Fallback to basic process creation if AppContainers is not available
 		return p.createContainerProcess(c, syscall.Handle(0))
 	}
-	
+
 	// Parse PID
 	var pid int
 	if _, err := fmt.Sscanf(string(output), "%d", &pid); err != nil {
@@ -1056,8 +1058,6 @@ func (p *SimplePlatform) UnmountFileSystem(c *Container) error {
 	return nil
 }
 
-
-
 // initDataDirectory initializes the data directory with fallback mechanism
 // Priority: environment variable > config > current directory > user home directory
 func initDataDirectory(config *Config, homeDir string) error {
@@ -1065,17 +1065,17 @@ func initDataDirectory(config *Config, homeDir string) error {
 	if envDir := os.Getenv("ELR_DATA_DIR"); envDir != "" {
 		config.DataDir = envDir
 	}
-	
+
 	// 2. If not set, use current directory as default
 	if config.DataDir == "" {
 		config.DataDir = "./data"
 	}
-	
+
 	// 3. Handle ~ path expansion
 	if strings.HasPrefix(config.DataDir, "~") {
 		config.DataDir = filepath.Join(homeDir, config.DataDir[1:])
 	}
-	
+
 	// 4. Try to create the directory
 	if err := os.MkdirAll(config.DataDir, 0755); err != nil {
 		// Fallback to temporary directory if creation fails
@@ -1086,7 +1086,7 @@ func initDataDirectory(config *Config, homeDir string) error {
 			return fmt.Errorf("failed to create data directory: %v", err)
 		}
 	}
-	
+
 	return nil
 }
 
@@ -1096,17 +1096,17 @@ func initPluginDirectory(config *Config, homeDir string) error {
 	if envDir := os.Getenv("ELR_PLUGIN_DIR"); envDir != "" {
 		config.PluginDir = envDir
 	}
-	
+
 	// 2. If not set, use current directory as default
 	if config.PluginDir == "" {
 		config.PluginDir = "./plugins"
 	}
-	
+
 	// 3. Handle ~ path expansion
 	if strings.HasPrefix(config.PluginDir, "~") {
 		config.PluginDir = filepath.Join(homeDir, config.PluginDir[1:])
 	}
-	
+
 	// 4. Try to create the directory
 	if err := os.MkdirAll(config.PluginDir, 0755); err != nil {
 		// Fallback to temporary directory if creation fails
@@ -1117,7 +1117,7 @@ func initPluginDirectory(config *Config, homeDir string) error {
 			return fmt.Errorf("failed to create plugin directory: %v", err)
 		}
 	}
-	
+
 	return nil
 }
 
@@ -1179,20 +1179,28 @@ func NewRuntime(config *Config) (*Runtime, error) {
 
 	// Create runtime
 	runtime := &Runtime{
-		Config:             config,
-		Platform:           platform,
-		Containers:         make(map[string]*Container),
-		RunningSandboxes:   make(map[string]interface{}),
-		Plugins:            make(map[string]Plugin),
-		StopCh:             make(chan struct{}),
+		Config:           config,
+		Platform:         platform,
+		Containers:       make(map[string]*Container),
+		RunningSandboxes: make(map[string]interface{}),
+		Plugins:          make(map[string]Plugin),
+		StopCh:           make(chan struct{}),
 	}
 
 	// Create network manager with public API port
 	runtime.NetworkManager = NewNetworkManager(runtime, config.Network.APIPorts.PublicAPI)
 
+	// Initialize database manager (DB files 直接放在 config.DataDir)
+	if err := database.InitDatabaseManager(config.DataDir); err != nil {
+		fmt.Printf("Warning: failed to initialize database: %v\n", err)
+	}
+	dbManager := database.GetDatabaseManager()
+	runtime.DBManager = dbManager
+
 	// Create token manager
 	tokenFile := filepath.Join(config.DataDir, "tokens.json")
 	runtime.TokenManager = NewTokenManager(tokenFile)
+	runtime.TokenManager.SetDBManager(runtime.DBManager)
 	if err := runtime.TokenManager.LoadTokens(); err != nil {
 		fmt.Printf("Warning: failed to load tokens: %v\n", err)
 	}
@@ -1200,6 +1208,7 @@ func NewRuntime(config *Config) (*Runtime, error) {
 	// Create admin manager
 	adminFile := filepath.Join(config.DataDir, "admins.json")
 	runtime.AdminManager = NewAdminManager(adminFile)
+	runtime.AdminManager.SetDBManager(runtime.DBManager)
 	if err := runtime.AdminManager.LoadAdmins(); err != nil {
 		fmt.Printf("Warning: failed to load admins: %v\n", err)
 	}
@@ -1268,18 +1277,18 @@ func (r *Runtime) Start(autoStartItems ...bool) error {
 
 		if len(containers) > 0 {
 			fmt.Printf("Found %d containers\n", len(containers))
-			
+
 			for i, container := range containers {
 				fmt.Printf("\n=== Starting container %d/%d ===\n", i+1, len(containers))
 				fmt.Printf("Container: %s (%s)\n", container.ID, container.Name)
-				
+
 				// Check if container is in running state
 				runtimeContainerList := GetRuntimeContainerList()
 				_, isRunning := runtimeContainerList.GetContainer(container.ID)
-				
+
 				if container.Status == ContainerStatusRunning && !isRunning {
 					fmt.Printf("Status: Running (restoring)\n")
-					
+
 					// Simulate progress bar
 					fmt.Print("Starting container... ")
 					for j := 0; j < 10; j++ {
@@ -1287,19 +1296,19 @@ func (r *Runtime) Start(autoStartItems ...bool) error {
 						time.Sleep(100 * time.Millisecond)
 					}
 					fmt.Println(">")
-					
+
 					if err := container.Start(); err != nil {
 						fmt.Printf("Warning: failed to restore container %s: %v\n", container.ID, err)
 					} else {
 						fmt.Printf("Container %s started successfully!\n", container.Name)
-						
+
 						// Check for sandboxes in this container
 						fmt.Println("Checking for sandboxes in container...")
-						
+
 						// TODO: Implement sandbox checking and starting
 						// This would involve loading the sandbox manager and checking for sandboxes
 						// associated with this container, then starting them if needed
-						
+
 						// For now, just simulate sandbox startup
 						fmt.Println("No sandboxes found in container or sandbox startup not implemented yet.")
 					}
@@ -1402,25 +1411,25 @@ func (r *Runtime) CreateContainer(config ContainerConfig) (*Container, error) {
 
 	// Create container with network disabled by default
 	container := &Container{
-		ID:                 config.ID,
-		Name:               config.Name,
-		Image:              config.Image,
-		Command:            config.Command,
-		Args:               config.Args,
-		Env:                config.Env,
-		MemoryLimit:        config.MemoryLimit,
-		CPULimit:           config.CPULimit,
-		NetworkMode:        config.NetworkMode,
-		PortMappings:       config.PortMappings,
-		IPAddress:          ipAddress,
-		Dir:                containerDir,
+		ID:                  config.ID,
+		Name:                config.Name,
+		Image:               config.Image,
+		Command:             config.Command,
+		Args:                config.Args,
+		Env:                 config.Env,
+		MemoryLimit:         config.MemoryLimit,
+		CPULimit:            config.CPULimit,
+		NetworkMode:         config.NetworkMode,
+		PortMappings:        config.PortMappings,
+		IPAddress:           ipAddress,
+		Dir:                 containerDir,
 		FileSystemIsolation: config.FileSystemIsolation,
-		RootFSPath:         config.RootFSPath,
-		ReadOnlyFS:         config.ReadOnlyFS,
-		NetworkEnabled:     false, // 默认禁用网络
-		Runtime:            r,
-		Status:             ContainerStatusCreated,
-		Created:            time.Now(),
+		RootFSPath:          config.RootFSPath,
+		ReadOnlyFS:          config.ReadOnlyFS,
+		NetworkEnabled:      false, // 默认禁用网络
+		Runtime:             r,
+		Status:              ContainerStatusCreated,
+		Created:             time.Now(),
 	}
 
 	// Create channel to receive creation result
@@ -1449,6 +1458,11 @@ func (r *Runtime) CreateContainer(config ContainerConfig) (*Container, error) {
 			return
 		}
 
+		// Save to database
+		if r.DBManager != nil && r.DBManager.IsInitialized() {
+			r.saveContainerToDB(container)
+		}
+
 		// Add container to runtime
 		r.ContainerMutex.Lock()
 		r.Containers[config.ID] = container
@@ -1473,15 +1487,63 @@ func (r *Runtime) GetContainer(id string) (*Container, error) {
 	container, exists := r.Containers[id]
 	r.ContainerMutex.RUnlock()
 
-	if !exists {
-		return nil, fmt.Errorf("container with ID %s not found", id)
+	if exists {
+		return container, nil
 	}
 
+	// 内存没找到 — 尝试从 DB + 文件系统懒加载
+	container, err := r.loadContainerOnDemand(id)
+	if err != nil {
+		return nil, fmt.Errorf("container with ID %s not found: %v", id, err)
+	}
 	return container, nil
 }
 
-// ListContainers lists all containers
+// loadContainerOnDemand 从 DB 和文件系统按需加载容器
+func (r *Runtime) loadContainerOnDemand(id string) (*Container, error) {
+	// 1. 先从 DB 确认容器存在且未被删除
+	if r.DBManager != nil && r.DBManager.IsInitialized() {
+		db := r.DBManager.GetDataDB()
+		if db != nil {
+			containerDAO := database.NewContainerDAO(db)
+			exists, _ := containerDAO.Exists(id)
+			if !exists {
+				return nil, fmt.Errorf("container %s not in database", id)
+			}
+			dbc, err := containerDAO.GetByID(id)
+			if err != nil || dbc == nil || dbc.Status == "deleted" {
+				return nil, fmt.Errorf("container %s is not available (status=%s)", id, dbc.Status)
+			}
+		}
+	}
+
+	// 2. 从文件系统加载完整配置
+	containerDir := filepath.Join(r.Config.DataDir, "containers", id)
+	if _, err := os.Stat(containerDir); os.IsNotExist(err) {
+		return nil, fmt.Errorf("container directory not found: %s", containerDir)
+	}
+
+	container, err := loadContainer(containerDir, r)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load container config: %v", err)
+	}
+	container.Runtime = r
+	container.Dir = containerDir
+
+	// 3. 放入内存 map
+	r.ContainerMutex.Lock()
+	r.Containers[id] = container
+	r.ContainerMutex.Unlock()
+
+	fmt.Printf("Lazy-loaded container from DB+FS: %s (%s)\n", container.ID, container.Name)
+	return container, nil
+}
+
+// ListContainers lists all containers (lazy-syncs from DB first)
 func (r *Runtime) ListContainers() []*Container {
+	// 先从 DB 同步一下 — 确保后台 runtime 能看到其他进程创建的容器
+	r.syncContainersFromDB()
+
 	r.ContainerMutex.RLock()
 	containers := make([]*Container, 0, len(r.Containers))
 	for _, container := range r.Containers {
@@ -1490,6 +1552,40 @@ func (r *Runtime) ListContainers() []*Container {
 	r.ContainerMutex.RUnlock()
 
 	return containers
+}
+
+// syncContainersFromDB 从 DB 懒加载不在内存中的容器
+func (r *Runtime) syncContainersFromDB() {
+	if r.DBManager == nil || !r.DBManager.IsInitialized() {
+		return
+	}
+	db := r.DBManager.GetDataDB()
+	if db == nil {
+		return
+	}
+
+	containerDAO := database.NewContainerDAO(db)
+	dbContainers, err := containerDAO.List(1000, 0)
+	if err != nil {
+		return
+	}
+
+	for _, dbc := range dbContainers {
+		if dbc.Status == "deleted" {
+			continue
+		}
+
+		r.ContainerMutex.RLock()
+		_, inMemory := r.Containers[dbc.ID]
+		r.ContainerMutex.RUnlock()
+
+		if inMemory {
+			continue
+		}
+
+		// 不在内存 — 懒加载
+		r.loadContainerOnDemand(dbc.ID)
+	}
 }
 
 // DeleteContainer deletes a container
@@ -1516,6 +1612,14 @@ func (r *Runtime) DeleteContainer(id string) error {
 	r.ContainerMutex.Lock()
 	delete(r.Containers, id)
 	r.ContainerMutex.Unlock()
+
+	// Delete from database
+	if r.DBManager != nil && r.DBManager.IsInitialized() {
+		if db := r.DBManager.GetDataDB(); db != nil {
+			containerDAO := database.NewContainerDAO(db)
+			containerDAO.Delete(id)
+		}
+	}
 
 	// Delete container directory
 	if err := os.RemoveAll(container.Dir); err != nil {
@@ -1561,44 +1665,161 @@ func (r *Runtime) loadPlugin(pluginPath string) error {
 	return nil
 }
 
-// loadContainers loads existing containers from the data directory
+// loadContainers loads existing containers from DB (primary) or filesystem (fallback)
 func (r *Runtime) loadContainers() error {
+	loadedFromDB := false
+
+	// Primary: try loading from database
+	if r.DBManager != nil && r.DBManager.IsInitialized() {
+		db := r.DBManager.GetDataDB()
+		if db != nil {
+			containerDAO := database.NewContainerDAO(db)
+			dbContainers, err := containerDAO.List(1000, 0)
+			if err == nil && len(dbContainers) > 0 {
+				for _, dbc := range dbContainers {
+					// Skip containers marked as deleted
+					if dbc.Status == "deleted" {
+						continue
+					}
+					// Check if container directory exists (sanity check)
+					containerDir := filepath.Join(r.Config.DataDir, "containers", dbc.ID)
+					if _, err := os.Stat(containerDir); os.IsNotExist(err) {
+						continue
+					}
+
+					// Try to load full container config from filesystem
+					container, err := loadContainer(containerDir, r)
+					if err != nil {
+						// Fallback: create a basic container from DB record
+						container = &Container{
+							ID:      dbc.ID,
+							Name:    dbc.Name,
+							Image:   dbc.Image,
+							Dir:     containerDir,
+							Runtime: r,
+							Status:  ContainerStatus(dbc.Status),
+							Created: dbc.CreatedAt,
+						}
+					}
+					container.Runtime = r
+					container.Dir = containerDir
+
+					r.ContainerMutex.Lock()
+					r.Containers[container.ID] = container
+					r.ContainerMutex.Unlock()
+
+					fmt.Printf("Loaded container from DB: %s (%s)\n", container.ID, container.Name)
+				}
+				loadedFromDB = true
+			} else if err != nil {
+				fmt.Printf("Warning: failed to load containers from DB: %v\n", err)
+			}
+		}
+	}
+
+	// Fallback: load from filesystem (only if DB didn't have data)
+	if !loadedFromDB {
+		return r.loadContainersFromFS()
+	}
+	return nil
+}
+
+// loadContainersFromFS loads containers from the filesystem (legacy fallback)
+func (r *Runtime) loadContainersFromFS() error {
 	containersDir := filepath.Join(r.Config.DataDir, "containers")
 
-	// Check if containers directory exists
 	if _, err := os.Stat(containersDir); os.IsNotExist(err) {
 		return nil
 	}
 
-	// Read containers directory
 	files, err := os.ReadDir(containersDir)
 	if err != nil {
 		return fmt.Errorf("failed to read containers directory: %v", err)
 	}
 
-	// Load containers
 	for _, file := range files {
 		if file.IsDir() {
 			containerID := file.Name()
 			containerDir := filepath.Join(containersDir, containerID)
-			
-			// Load container config
+
 			container, err := loadContainer(containerDir, r)
 			if err != nil {
 				fmt.Printf("Warning: failed to load container %s: %v\n", containerID, err)
 				continue
 			}
 
-			// Add container to runtime
 			r.ContainerMutex.Lock()
 			r.Containers[containerID] = container
 			r.ContainerMutex.Unlock()
 
-			fmt.Printf("Loaded container: %s (%s)\n", container.ID, container.Name)
+			// Also save to DB for future loads
+			r.saveContainerToDB(container)
+
+			fmt.Printf("Loaded container from FS: %s (%s)\n", container.ID, container.Name)
 		}
 	}
 
 	return nil
+}
+
+// saveContainerToDB saves a container record to database
+func (r *Runtime) saveContainerToDB(c *Container) {
+	if r.DBManager == nil || !r.DBManager.IsInitialized() {
+		return
+	}
+	db := r.DBManager.GetDataDB()
+	if db == nil {
+		return
+	}
+
+	containerDAO := database.NewContainerDAO(db)
+	status := string(c.Status)
+	var startTime, stopTime time.Time
+	if c.Started != nil {
+		startTime = *c.Started
+	}
+	if c.Stopped != nil {
+		stopTime = *c.Stopped
+	}
+
+	dbContainer := &database.Container{
+		ID:          c.ID,
+		Name:        c.Name,
+		Image:       c.Image,
+		Status:      status,
+		NetworkMode: c.NetworkMode,
+		CreatedAt:   c.Created,
+		StartedAt:   startTime,
+		StoppedAt:   stopTime,
+	}
+
+	// Check if exists
+	exists, _ := containerDAO.Exists(c.ID)
+	if exists {
+		containerDAO.Update(dbContainer)
+	} else {
+		containerDAO.Create(dbContainer)
+	}
+}
+
+// updateContainerStatusInDB updates container status in database
+func (r *Runtime) updateContainerStatusInDB(containerID, status string) {
+	if r.DBManager == nil || !r.DBManager.IsInitialized() {
+		return
+	}
+	db := r.DBManager.GetDataDB()
+	if db == nil {
+		return
+	}
+
+	containerDAO := database.NewContainerDAO(db)
+	if status == "running" {
+		containerDAO.UpdateStartedAt(containerID, time.Now())
+	} else if status == "stopped" {
+		containerDAO.UpdateStoppedAt(containerID, time.Now())
+	} else {
+		containerDAO.UpdateStatus(containerID, status)
+	}
 }
 
 // LoadContainers loads existing containers from the data directory (public method)
@@ -1625,7 +1846,7 @@ func (r *Runtime) GetFileDirectory(fileType string) (string, error) {
 	if r.Config.FileDirectories == nil {
 		r.Config.FileDirectories = make(map[string]string)
 	}
-	
+
 	// Check if directory is already set
 	if dir, exists := r.Config.FileDirectories[fileType]; exists {
 		// Ensure the directory exists
@@ -1634,13 +1855,13 @@ func (r *Runtime) GetFileDirectory(fileType string) (string, error) {
 		}
 		return dir, nil
 	}
-	
+
 	// Create default directory if not set
 	defaultDir := filepath.Join(r.Config.DataDir, "files", fileType)
 	if err := os.MkdirAll(defaultDir, 0755); err != nil {
 		return "", fmt.Errorf("failed to create default directory: %v", err)
 	}
-	
+
 	// Set the default directory
 	r.Config.FileDirectories[fileType] = defaultDir
 	return defaultDir, nil
@@ -1652,20 +1873,20 @@ func (r *Runtime) SetFileDirectory(fileType string, directory string) error {
 	if r.Config.FileDirectories == nil {
 		r.Config.FileDirectories = make(map[string]string)
 	}
-	
+
 	// Ensure the directory exists
 	if err := os.MkdirAll(directory, 0755); err != nil {
 		return fmt.Errorf("failed to create directory: %v", err)
 	}
-	
+
 	// Set the directory
 	r.Config.FileDirectories[fileType] = directory
-	
+
 	// Save config to file
 	if err := r.SaveConfig(); err != nil {
 		return fmt.Errorf("failed to save config: %v", err)
 	}
-	
+
 	return nil
 }
 
@@ -1703,15 +1924,15 @@ func (r *Runtime) SaveFile(fileType string, fileName string, content []byte) err
 	if err != nil {
 		return err
 	}
-	
+
 	// Create the full file path
 	filePath := filepath.Join(dir, fileName)
-	
+
 	// Write the file
 	if err := os.WriteFile(filePath, content, 0644); err != nil {
 		return fmt.Errorf("failed to write file: %v", err)
 	}
-	
+
 	return nil
 }
 
