@@ -2,8 +2,11 @@
 
 [![GitHub](https://img.shields.io/github/stars/Wade1981/Meta-CreationPower?style=social)](https://github.com/Wade1981/Meta-CreationPower)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-v1.1-green.svg)](https://github.com/Wade1981/Meta-CreationPower)
 
 Enlightenment Lighthouse Runtime (ELR) 是启蒙灯塔起源团队开发的轻量级、跨平台容器运行环境，专为碳硅协同场景设计。它不依赖Docker，而是使用系统原生的隔离机制，提供了一个统一的、可扩展的平台，支持主流编程语言。
+
+**v1.1 更新**：IPC 跨进程通信框架 + SQLite 数据库集成。详见 [20260908_ELR_IPC_DB_Integration_Progress.md](docs/20260908_ELR_IPC_DB_Integration_Progress.md)
 
 ## 项目愿景
 
@@ -36,6 +39,21 @@ Enlightenment Lighthouse Runtime (ELR) 是启蒙灯塔起源团队开发的轻�
   - macOS：sandbox和spctl
 - **权限管理**：细粒度的权限控制
 - **网络隔离**：容器间网络隔离
+
+### IPC 跨进程通信（v1.1）
+- **跨平台管道抽象**：Windows 命名管道 / Unix Domain Socket
+- **独立进程沙箱管理器**：沙箱管理器运行在独立进程中，与 ELR 主进程解耦
+- **自动重连 + 指数退避**：客户端断连后自动重试（最多 3 次，指数退避）
+- **Ping 就绪检测**：容器启动时通过 Ping 循环确保沙箱管理器真的就绪
+- **16 种 IPC 请求类型**：沙箱（create/start/stop/delete/list）、模型（load/predict/stop/list）、项目（deploy/undeploy/start/stop）、系统（ping/shutdown）
+
+### SQLite 持久化（v1.1）
+- **纯 Go 驱动**：使用 `modernc.org/sqlite`，无需 CGO 编译
+- **3 个独立 DB**：`elr_data.db`（业务数据）/ `elr_metrics.db`（性能指标）/ `elr_logs.db`（日志）
+- **DB 优先 + JSON fallback**：所有持久化操作优先走 SQLite，不可用时自动 fallback 到 JSON 文件
+- **16 张数据表**：containers / sandboxes / tokens / admins / projects 等完整 schema
+- **跨进程懒加载**：后台 runtime 的内存 map miss 时，从 DB + 文件系统按需加载，解决多进程数据同步
+- **安全 Token 存储**：DB 中只存 SHA-256 哈希，永不存明文 token
 
 ### 可扩展性
 - **插件架构**：基于插件的模块化设计
@@ -118,9 +136,27 @@ EnlightenmentLighthouseRuntime/
 │   ├── container.go   # 容器管理
 │   ├── network.go     # 网络管理
 │   ├── runtime.go     # 运行时核心
-│   ├── token_manager.go # 令牌管理
-│   ├── admin_manager.go # 管理员管理
-│   └── go.mod         # Go模块依赖
+│   ├── token_manager.go # 令牌管理（DB 优先 + JSON fallback）
+│   ├── admin_manager.go # 管理员管理（DB 优先 + JSON fallback）
+│   ├── sandbox_manager.go # 沙箱管理器（IPC 管道服务端）
+│   ├── sandbox_manager_client.go # 沙箱管理器客户端（自动重连 + 便捷方法）
+│   ├── crypto.go      # 加密工具
+│   ├── utils.go       # 工具函数
+│   ├── go.mod         # Go 模块依赖
+│   ├── ipc/           # IPC 通信子包（v1.1 新增）
+│   │   ├── messages.go    # IPCRequest/IPCResponse + 16 种请求类型
+│   │   ├── pipe.go        # PipeListener / PipeDialer 跨平台抽象
+│   │   ├── pipe_windows.go # Windows 命名管道实现（npipe）
+│   │   ├── pipe_unix.go   # Unix Domain Socket 实现
+│   │   └── pipe_server.go # PipeServer（路由/并发/panic保护/超时）
+│   └── database/      # SQLite 数据库子包（v1.1 新增）
+│       ├── database.go    # DatabaseManager（3 个独立 DB）
+│       ├── schema.go      # 16 张数据表 DDL
+│       ├── dao.go         # 基础 DAO
+│       ├── container_dao.go # 容器 DAO
+│       ├── sandbox_dao.go   # 沙箱 DAO
+│       ├── token_dao.go     # Token DAO + HashToken
+│       └── admin_dao.go     # Admin DAO
 ├── examples/          # 示例
 │   ├── cpp/           # C++示例
 │   └── python/        # Python示例
@@ -163,6 +199,10 @@ EnlightenmentLighthouseRuntime/
 | 配置 | JSON + YAML | - |
 | API | RESTful | - |
 | 模型管理 | Python | 3.8+ |
+| 数据库 | SQLite (modernc.org/sqlite) | 纯 Go 驱动，无需 CGO |
+| IPC 通信 | Windows 命名管道 / Unix Domain Socket | 跨平台抽象 |
+| UUID | google/uuid | - |
+| 管道库 | gopkg.in/natefinch/npipe.v2 | Windows 命名管道 |
 
 ## 快速开始
 
