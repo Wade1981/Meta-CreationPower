@@ -302,6 +302,18 @@ func (c *Container) Stop() error {
 
 	fmt.Printf("Stopping container: %s (%s)\n", c.ID, c.Name)
 
+	// Stop sandbox manager process first (before platform stop)
+	if c.SandboxManagerCmd != nil && c.SandboxManagerCmd.Process != nil {
+		fmt.Printf("Stopping sandbox manager for container %s...\n", c.ID)
+		_ = c.SandboxManagerCmd.Process.Kill()
+		_ = c.SandboxManagerCmd.Wait()
+		c.SandboxManagerCmd = nil
+		fmt.Printf("Sandbox manager stopped for container %s\n", c.ID)
+	}
+
+	// Remove sandbox manager client from client pool
+	RemoveSandboxManagerClient(c.ID)
+
 	// Stop resource monitor if it exists
 	if c.ResourceMonitor != nil {
 		fmt.Printf("Stopping resource monitor for container %s...\n", c.ID)
@@ -319,9 +331,6 @@ func (c *Container) Stop() error {
 	// Remove container from runtime container list
 	runtimeContainerList := GetRuntimeContainerList()
 	runtimeContainerList.RemoveContainer(c.ID)
-
-	// Remove sandbox runtime records for this container
-	// TODO: Implement sandbox runtime record removal
 
 	fmt.Printf("Stopped container: %s (%s) with exit code %d\n", c.ID, c.Name, c.ExitCode)
 	return nil
