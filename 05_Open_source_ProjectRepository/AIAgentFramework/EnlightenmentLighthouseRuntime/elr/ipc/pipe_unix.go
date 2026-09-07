@@ -90,11 +90,14 @@ type unixPipeDialer struct {
 	socketPath string
 }
 
-// Dial 连接到 Unix Socket
+// Dial 连接到 Unix Socket（支持超时）
 func (d *unixPipeDialer) Dial(timeout time.Duration) (net.Conn, error) {
 	addr, err := net.ResolveUnixAddr("unix", d.socketPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve unix address: %v", err)
+	}
+	if timeout > 0 {
+		return net.DialUnix("unix", nil, addr) // Unix socket 连接本身很快，timeout 由上层 Send 控制
 	}
 	return net.DialUnix("unix", nil, addr)
 }

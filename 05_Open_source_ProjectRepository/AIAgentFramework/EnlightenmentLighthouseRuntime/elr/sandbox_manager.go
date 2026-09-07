@@ -11,6 +11,23 @@ import (
 	"elr.local/ipc"
 )
 
+// SandboxState 沙箱状态
+type SandboxState struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"` // created / running / stopped / deleted
+	CreatedAt time.Time `json:"created_at"`
+	StartedAt time.Time `json:"started_at,omitempty"`
+}
+
+// ProjectState 项目状态
+type ProjectState struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"` // deployed / running / stopped
+	SandboxID  string `json:"sandbox_id,omitempty"`
+}
+
 // SandboxManager 沙箱管理器
 // 运行在独立进程中，通过 IPC 管道与 ELR 主进程通信
 type SandboxManager struct {
@@ -20,9 +37,10 @@ type SandboxManager struct {
 	stopChan     chan struct{}
 	mutex        sync.Mutex
 
-	// 本地状态：已加载的沙箱和模型
+	// 本地状态
 	loadedModels  map[string]bool
-	loadedSandbox map[string]bool
+	sandboxes     map[string]*SandboxState
+	projects      map[string]*ProjectState
 }
 
 // NewSandboxManager 创建新的沙箱管理器
@@ -32,7 +50,8 @@ func NewSandboxManager(containerID, containerDir string) *SandboxManager {
 		containerDir:  containerDir,
 		stopChan:      make(chan struct{}),
 		loadedModels:  make(map[string]bool),
-		loadedSandbox: make(map[string]bool),
+		sandboxes:     make(map[string]*SandboxState),
+		projects:      make(map[string]*ProjectState),
 	}
 }
 
@@ -46,10 +65,8 @@ func (sm *SandboxManager) Start() error {
 	}
 	sm.ipcServer = server
 
-	// 注册请求处理器
 	sm.registerHandlers()
 
-	// 启动服务器
 	if err := server.Start(); err != nil {
 		return fmt.Errorf("failed to start IPC server: %v", err)
 	}
@@ -69,12 +86,19 @@ func (sm *SandboxManager) registerHandlers() {
 	sm.ipcServer.RegisterHandler(ipc.ReqSandboxStart, sm.handleSandboxStart)
 	sm.ipcServer.RegisterHandler(ipc.ReqSandboxStop, sm.handleSandboxStop)
 	sm.ipcServer.RegisterHandler(ipc.ReqSandboxDelete, sm.handleSandboxDelete)
+	sm.ipcServer.RegisterHandler(ipc.ReqSandboxList, sm.handleSandboxList)
 
 	// 模型操作
 	sm.ipcServer.RegisterHandler(ipc.ReqModelLoad, sm.handleModelLoad)
 	sm.ipcServer.RegisterHandler(ipc.ReqModelPredict, sm.handleModelPredict)
 	sm.ipcServer.RegisterHandler(ipc.ReqModelStop, sm.handleModelStop)
 	sm.ipcServer.RegisterHandler(ipc.ReqModelList, sm.handleModelList)
+
+	// 项目操作
+	sm.ipcServer.RegisterHandler(ipc.ReqProjectDeploy, sm.handleProjectDeploy)
+	sm.ipcServer.RegisterHandler(ipc.ReqProjectUndeploy, sm.handleProjectUndeploy)
+	sm.ipcServer.RegisterHandler(ipc.ReqProjectStart, sm.handleProjectStart)
+	sm.ipcServer.RegisterHandler(ipc.ReqProjectStop, sm.handleProjectStop)
 }
 
 // --- 沙箱操作处理器 ---
@@ -88,7 +112,22 @@ func (sm *SandboxManager) handleSandboxCreate(req *ipc.IPCRequest) *ipc.IPCRespo
 	sm.mutex.Lock()
 	defer sm.mutex.Unlock()
 
-	sm.loadedSandbox[sandboxID] = true
+	if _, exists := sm.sandboxes[sandboxID]; exists {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("sandbox %s already exists", sandboxID))
+	}
+
+	name, _ := req.Data["name"].(string)
+	if name == "" {
+		name = sandboxID
+	}
+
+	sb := &SandboxState{
+		ID:        sandboxID,
+		Name:      name,
+		Status:    "created",
+		CreatedAt: time.Now(),
+	}
+	sm.sandboxes[sandboxID] = sb
 
 	fmt.Printf("[SandboxManager] Sandbox %s created in container %s\n", sandboxID, sm.containerID)
 	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
@@ -103,7 +142,26 @@ func (sm *SandboxManager) handleSandboxStart(req *ipc.IPCRequest) *ipc.IPCRespon
 		return ipc.NewErrorResponse(req.RequestID, "sandbox_id is required")
 	}
 
-	fmt.Printf("[SandboxManager] Sandbox %s starting in container %s\n", sandboxID, sm.containerID)
+	sm.mutex.Lock()
+	defer sm.mutex.Unlock()
+
+	sb, exists := sm.sandboxes[sandboxID]
+	if !exists {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("sandbox %s not found", sandboxID))
+	}
+
+	if sb.Status == "running" {
+		return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
+			"sandbox_id": sandboxID,
+			"status":     "running",
+			"message":    "already running",
+		})
+	}
+
+	sb.Status = "running"
+	sb.StartedAt = time.Now()
+
+	fmt.Printf("[SandboxManager] Sandbox %s started in container %s\n", sandboxID, sm.containerID)
 	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
 		"sandbox_id": sandboxID,
 		"status":     "running",
@@ -115,6 +173,24 @@ func (sm *SandboxManager) handleSandboxStop(req *ipc.IPCRequest) *ipc.IPCRespons
 	if sandboxID == "" {
 		return ipc.NewErrorResponse(req.RequestID, "sandbox_id is required")
 	}
+
+	sm.mutex.Lock()
+	defer sm.mutex.Unlock()
+
+	sb, exists := sm.sandboxes[sandboxID]
+	if !exists {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("sandbox %s not found", sandboxID))
+	}
+
+	if sb.Status == "stopped" {
+		return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
+			"sandbox_id": sandboxID,
+			"status":     "stopped",
+			"message":    "already stopped",
+		})
+	}
+
+	sb.Status = "stopped"
 
 	fmt.Printf("[SandboxManager] Sandbox %s stopped in container %s\n", sandboxID, sm.containerID)
 	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
@@ -132,11 +208,39 @@ func (sm *SandboxManager) handleSandboxDelete(req *ipc.IPCRequest) *ipc.IPCRespo
 	sm.mutex.Lock()
 	defer sm.mutex.Unlock()
 
-	delete(sm.loadedSandbox, sandboxID)
+	if _, exists := sm.sandboxes[sandboxID]; !exists {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("sandbox %s not found", sandboxID))
+	}
+
+	delete(sm.sandboxes, sandboxID)
 
 	fmt.Printf("[SandboxManager] Sandbox %s deleted from container %s\n", sandboxID, sm.containerID)
 	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
 		"sandbox_id": sandboxID,
+	})
+}
+
+func (sm *SandboxManager) handleSandboxList(req *ipc.IPCRequest) *ipc.IPCResponse {
+	sm.mutex.Lock()
+	defer sm.mutex.Unlock()
+
+	sandboxList := make([]map[string]interface{}, 0, len(sm.sandboxes))
+	for _, sb := range sm.sandboxes {
+		item := map[string]interface{}{
+			"id":         sb.ID,
+			"name":       sb.Name,
+			"status":     sb.Status,
+			"created_at": sb.CreatedAt.Format(time.RFC3339),
+		}
+		if !sb.StartedAt.IsZero() {
+			item["started_at"] = sb.StartedAt.Format(time.RFC3339)
+		}
+		sandboxList = append(sandboxList, item)
+	}
+
+	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
+		"sandboxes": sandboxList,
+		"count":     len(sandboxList),
 	})
 }
 
@@ -223,6 +327,109 @@ func (sm *SandboxManager) handleModelList(req *ipc.IPCRequest) *ipc.IPCResponse 
 	})
 }
 
+// --- 项目操作处理器 ---
+
+func (sm *SandboxManager) handleProjectDeploy(req *ipc.IPCRequest) *ipc.IPCResponse {
+	projectID := req.ProjectID
+	if projectID == "" {
+		return ipc.NewErrorResponse(req.RequestID, "project_id is required")
+	}
+
+	sandboxID, _ := req.Data["sandbox_id"].(string)
+
+	sm.mutex.Lock()
+	defer sm.mutex.Unlock()
+
+	if _, exists := sm.projects[projectID]; exists {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("project %s already deployed", projectID))
+	}
+
+	name, _ := req.Data["name"].(string)
+	if name == "" {
+		name = projectID
+	}
+
+	sm.projects[projectID] = &ProjectState{
+		ID:        projectID,
+		Name:      name,
+		Status:    "deployed",
+		SandboxID: sandboxID,
+	}
+
+	fmt.Printf("[SandboxManager] Project %s deployed to container %s\n", projectID, sm.containerID)
+	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
+		"project_id": projectID,
+		"status":     "deployed",
+	})
+}
+
+func (sm *SandboxManager) handleProjectUndeploy(req *ipc.IPCRequest) *ipc.IPCResponse {
+	projectID := req.ProjectID
+	if projectID == "" {
+		return ipc.NewErrorResponse(req.RequestID, "project_id is required")
+	}
+
+	sm.mutex.Lock()
+	defer sm.mutex.Unlock()
+
+	if _, exists := sm.projects[projectID]; !exists {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("project %s not found", projectID))
+	}
+
+	delete(sm.projects, projectID)
+
+	fmt.Printf("[SandboxManager] Project %s undeployed from container %s\n", projectID, sm.containerID)
+	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
+		"project_id": projectID,
+	})
+}
+
+func (sm *SandboxManager) handleProjectStart(req *ipc.IPCRequest) *ipc.IPCResponse {
+	projectID := req.ProjectID
+	if projectID == "" {
+		return ipc.NewErrorResponse(req.RequestID, "project_id is required")
+	}
+
+	sm.mutex.Lock()
+	defer sm.mutex.Unlock()
+
+	proj, exists := sm.projects[projectID]
+	if !exists {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("project %s not found", projectID))
+	}
+
+	proj.Status = "running"
+
+	fmt.Printf("[SandboxManager] Project %s started in container %s\n", projectID, sm.containerID)
+	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
+		"project_id": projectID,
+		"status":     "running",
+	})
+}
+
+func (sm *SandboxManager) handleProjectStop(req *ipc.IPCRequest) *ipc.IPCResponse {
+	projectID := req.ProjectID
+	if projectID == "" {
+		return ipc.NewErrorResponse(req.RequestID, "project_id is required")
+	}
+
+	sm.mutex.Lock()
+	defer sm.mutex.Unlock()
+
+	proj, exists := sm.projects[projectID]
+	if !exists {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("project %s not found", projectID))
+	}
+
+	proj.Status = "stopped"
+
+	fmt.Printf("[SandboxManager] Project %s stopped in container %s\n", projectID, sm.containerID)
+	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
+		"project_id": projectID,
+		"status":     "stopped",
+	})
+}
+
 // Stop 停止沙箱管理器
 func (sm *SandboxManager) Stop() {
 	close(sm.stopChan)
@@ -243,25 +450,19 @@ func (sm *SandboxManager) IsRunning() bool {
 
 // StartSandboxManagerInContainer 在容器中启动沙箱管理器子进程
 func StartSandboxManagerInContainer(containerID, containerDir string) (*exec.Cmd, error) {
-	// 获取当前可执行文件路径
 	execPath, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get executable path: %v", err)
 	}
 
-	// 构建命令参数
 	args := []string{"sandbox-manager", containerID, containerDir}
 
-	// 启动子进程
 	cmd := exec.Command(execPath, args...)
-
-	// 设置子进程属性，隐藏窗口（Windows）
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: 0x08000000, // CREATE_NEW_PROCESS_GROUP
 	}
 
-	// 重定向输出到父进程
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create stdout pipe: %v", err)
@@ -272,12 +473,11 @@ func StartSandboxManagerInContainer(containerID, containerDir string) (*exec.Cmd
 		return nil, fmt.Errorf("failed to create stderr pipe: %v", err)
 	}
 
-	// 启动进程
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start sandbox manager: %v", err)
 	}
 
-	// 异步读取输出
+	// 异步读取子进程输出
 	go func() {
 		buf := make([]byte, 1024)
 		for {
@@ -304,8 +504,8 @@ func StartSandboxManagerInContainer(containerID, containerDir string) (*exec.Cmd
 		}
 	}()
 
-	// 等待管道就绪
-	time.Sleep(800 * time.Millisecond)
+	// 注意：不做固定 sleep — 由调用方通过 IPC Ping 重试来检测管道就绪
+	// 这样避免在慢速机器上因 sleep 不够而失败
 
 	return cmd, nil
 }
@@ -322,10 +522,8 @@ func RunSandboxManager() {
 
 	fmt.Printf("[SandboxManager] Initializing for container %s...\n", containerID)
 
-	// 创建沙箱管理器
 	manager := NewSandboxManager(containerID, containerDir)
 
-	// 启动
 	if err := manager.Start(); err != nil {
 		fmt.Printf("[SandboxManager] Failed to start: %v\n", err)
 		os.Exit(1)

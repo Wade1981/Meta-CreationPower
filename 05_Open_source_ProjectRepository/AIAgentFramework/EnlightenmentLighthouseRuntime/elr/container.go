@@ -192,6 +192,11 @@ func (c *Container) Start() error {
 		return fmt.Errorf(c.Error)
 	}
 
+	// Sync status to database
+	if c.Runtime != nil {
+		c.Runtime.updateContainerStatusInDB(c.ID, "running")
+	}
+
 	fmt.Printf("Starting container: %s (%s)\n", c.ID, c.Name)
 
 	// Start container with performance optimizations
@@ -212,13 +217,43 @@ func (c *Container) Start() error {
 	if err != nil {
 		fmt.Printf("Warning: failed to start sandbox manager: %v\n", err)
 	} else {
-		// Store sandbox manager command for later cleanup
 		c.SandboxManagerCmd = sandboxManagerCmd
 		fmt.Printf("Sandbox manager started for container: %s\n", c.ID)
-	}
 
-	// Create sandbox runtime record list for this container
-	// TODO: Implement sandbox runtime record list
+		// 通过 IPC 连接到沙箱管理器，自动创建 admin sandbox
+		if c.Runtime != nil {
+			dataDir := c.Runtime.Config.DataDir
+			client := GetSandboxManagerClient(c.ID, dataDir)
+
+			// Ping 重试循环：确认沙箱管理器管道真的就绪
+			maxAttempts := 10
+			ready := false
+			for attempt := 1; attempt <= maxAttempts; attempt++ {
+				time.Sleep(200 * time.Millisecond)
+				if err := client.Connect(2 * time.Second); err != nil {
+					continue
+				}
+				ok, pingErr := client.Ping()
+				if pingErr == nil && ok {
+					ready = true
+					break
+				}
+				client.Close()
+			}
+
+			if !ready {
+				fmt.Printf("Warning: sandbox manager IPC not ready after %d attempts\n", maxAttempts)
+			} else {
+				adminSandboxID := fmt.Sprintf("admin-%s", c.ID)
+				if err := client.CreateSandbox(adminSandboxID, "Admin Sandbox"); err != nil {
+					fmt.Printf("Warning: failed to create admin sandbox via IPC: %v\n", err)
+				} else {
+					client.StartSandbox(adminSandboxID)
+					fmt.Printf("Admin sandbox ready for container: %s\n", c.ID)
+				}
+			}
+		}
+	}
 
 	fmt.Printf("Started container: %s (%s) with PID %d\n", c.ID, c.Name, c.PID)
 	return nil
@@ -298,6 +333,11 @@ func (c *Container) Stop() error {
 		c.Error = fmt.Sprintf("failed to save container config: %v", err)
 		c.saveConfig()
 		return fmt.Errorf(c.Error)
+	}
+
+	// Sync status to database
+	if c.Runtime != nil {
+		c.Runtime.updateContainerStatusInDB(c.ID, "stopped")
 	}
 
 	fmt.Printf("Stopping container: %s (%s)\n", c.ID, c.Name)

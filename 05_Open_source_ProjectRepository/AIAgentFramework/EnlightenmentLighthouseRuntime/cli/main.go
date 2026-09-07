@@ -19,8 +19,6 @@ import (
 	"syscall"
 	"time"
 
-	"elr.local"
-	"elr.local/database"
 	"api"
 	"micro_model/config"
 	"micro_model/container"
@@ -28,8 +26,11 @@ import (
 	"micro_model/monitor"
 	"micro_model/project"
 	"micro_model/sandbox"
+
+	"elr.local"
+	"elr.local/database"
 	"gopkg.in/yaml.v2"
-	
+
 	_ "modernc.org/sqlite"
 )
 
@@ -92,6 +93,9 @@ func main() {
 		interactWithModel()
 	case "stop-model":
 		stopModel()
+	// 沙箱管理器子进程入口（内部使用）
+	case "sandbox-manager":
+		elr.RunSandboxManager()
 	// 系统设置命令
 	case "setup":
 		setupCommand()
@@ -135,7 +139,7 @@ func runPython() {
 	}
 
 	scriptPath := os.Args[3]
-	
+
 	// Check if script exists
 	if _, err := os.Stat(scriptPath); os.IsNotExist(err) {
 		fmt.Printf("Error: Script file not found: %s\n", scriptPath)
@@ -151,7 +155,7 @@ func runPython() {
 
 	// Get Python runtime path
 	pythonRuntime := config.Languages["python"].Runtime
-	
+
 	// If Python path is not set in config, use default
 	if pythonRuntime == "" {
 		pythonRuntime = "python"
@@ -230,7 +234,7 @@ func installPython() {
 			}
 			existingVersion := strings.TrimSpace(testOutput.String())
 			fmt.Printf("Existing Python version: %s\n", existingVersion)
-			
+
 			// Update config with Python path
 			pythonLang := config.Languages["python"]
 			pythonLang.Runtime = existingPath
@@ -239,7 +243,7 @@ func installPython() {
 				fmt.Printf("Error saving config: %v\n", err)
 				os.Exit(1)
 			}
-			
+
 			fmt.Printf("Python path updated in config: %s\n", existingPath)
 			os.Exit(0)
 		} else {
@@ -268,11 +272,11 @@ func installPython() {
 		}
 		existingVersion := strings.TrimSpace(testOutput.String())
 		fmt.Printf("Existing Python version: %s\n", existingVersion)
-		
+
 		// Check if the installed version matches the requested version
 		if strings.Contains(existingVersion, version) {
 			fmt.Println("Skipping installation as the requested Python version is already installed.")
-			
+
 			// Update config with Python path and version
 			pythonLang := config.Languages["python"]
 			pythonLang.Runtime = pythonExe
@@ -282,7 +286,7 @@ func installPython() {
 				fmt.Printf("Error saving config: %v\n", err)
 				os.Exit(1)
 			}
-			
+
 			fmt.Printf("Python path updated in config: %s\n", pythonExe)
 			fmt.Printf("Python version %s recorded in config\n", version)
 			os.Exit(0)
@@ -342,7 +346,7 @@ func installPython() {
 
 	// Run the installer with PowerShell to get admin privileges
 	fmt.Println("Running installer with administrative privileges...")
-	
+
 	// Create a PowerShell command to run the installer
 	psCommand := fmt.Sprintf(`
 		Write-Host "Running Python installer as administrator..."
@@ -500,7 +504,7 @@ func downloadFileFromURL(url string) ([]byte, error) {
 	// Start download in a goroutine
 	go func() {
 		fmt.Printf("Starting download from: %s\n", url)
-		
+
 		resp, err := http.Get(url)
 		if err != nil {
 			resultCh <- struct {
@@ -521,7 +525,7 @@ func downloadFileFromURL(url string) ([]byte, error) {
 
 		contentLength := resp.ContentLength
 		fmt.Printf("File size: %.2f MB\n", float64(contentLength)/1024/1024)
-		
+
 		// Check if content length is reasonable for Python installer
 		if contentLength < 20*1024*1024 { // Less than 20MB
 			resultCh <- struct {
@@ -530,7 +534,7 @@ func downloadFileFromURL(url string) ([]byte, error) {
 			}{nil, fmt.Errorf("downloaded file size seems too small: %.2f MB", float64(contentLength)/1024/1024)}
 			return
 		}
-		
+
 		// Warn if content length seems smaller than expected
 		if contentLength < 50*1024*1024 { // Less than 50MB
 			fmt.Printf("Warning: Downloaded file size (%.2f MB) seems smaller than expected for Python installer\n", float64(contentLength)/1024/1024)
@@ -581,7 +585,7 @@ func downloadFileFromURL(url string) ([]byte, error) {
 		}
 
 		fmt.Println() // New line after progress
-		
+
 		// Verify download completion
 		if contentLength > 0 && totalDownloaded != contentLength {
 			resultCh <- struct {
@@ -590,7 +594,7 @@ func downloadFileFromURL(url string) ([]byte, error) {
 			}{nil, fmt.Errorf("download incomplete: expected %.2f MB, got %.2f MB", float64(contentLength)/1024/1024, float64(totalDownloaded)/1024/1024)}
 			return
 		}
-		
+
 		fmt.Printf("Download completed successfully! Total size: %.2f MB\n", float64(totalDownloaded)/1024/1024)
 		resultCh <- struct {
 			data []byte
@@ -723,7 +727,7 @@ func printHelp() {
 	fmt.Println("  --version         Project version")
 	fmt.Println("  --description     Project description")
 	fmt.Println("  --path            Project path")
-} 
+}
 
 // loadConfig loads the configuration from file
 func loadConfig() (*elr.Config, error) {
@@ -775,11 +779,11 @@ func loadConfig() (*elr.Config, error) {
 // defaultConfig returns the default configuration
 func defaultConfig() *elr.Config {
 	return &elr.Config{
-		LogLevel:  "info",
-		DataDir:   "./data",
-		PluginDir: "./plugins",
+		LogLevel:        "info",
+		DataDir:         "./data",
+		PluginDir:       "./plugins",
 		FileDirectories: make(map[string]string),
-		PythonVersions: make(map[string]string),
+		PythonVersions:  make(map[string]string),
 		Platform: struct {
 			Linux struct {
 				UseNamespaces bool `yaml:"use_namespaces"`
@@ -823,18 +827,18 @@ func defaultConfig() *elr.Config {
 			},
 		},
 		Network: struct {
-			Enable  bool   `yaml:"enable"`
-			Bridge  string `yaml:"bridge"`
-			Subnet  string `yaml:"subnet"`
+			Enable   bool   `yaml:"enable"`
+			Bridge   string `yaml:"bridge"`
+			Subnet   string `yaml:"subnet"`
 			APIPorts struct {
 				DesktopAPI int `yaml:"desktop_api"`
 				PublicAPI  int `yaml:"public_api"`
 				ModelAPI   int `yaml:"model_api"`
 			} `yaml:"api_ports"`
 		}{
-			Enable:  true, // 默认启用网络服务
-			Bridge:  "elr0",
-			Subnet:  "172.16.0.0/16",
+			Enable: true, // 默认启用网络服务
+			Bridge: "elr0",
+			Subnet: "172.16.0.0/16",
 			APIPorts: struct {
 				DesktopAPI int `yaml:"desktop_api"`
 				PublicAPI  int `yaml:"public_api"`
@@ -934,7 +938,7 @@ func defaultConfig() *elr.Config {
 // listRunningContainers lists all running containers
 func listRunningContainers() {
 	fmt.Println("Checking running containers...")
-	
+
 	// Get runtime container list
 	runtimeContainerList := elr.GetRuntimeContainerList()
 
@@ -944,11 +948,11 @@ func listRunningContainers() {
 		fmt.Println("\n=== Running Containers ===")
 		fmt.Printf("%-36s %-20s %-10s\n", "ID", "Name", "PID")
 		fmt.Println(strings.Repeat("-", 66))
-		
+
 		for _, containerInfo := range containers {
 			fmt.Printf("%-36s %-20s %-10d\n", containerInfo.ID, containerInfo.Name, containerInfo.PID)
 		}
-		
+
 		fmt.Printf("\nTotal running containers: %d\n", len(containers))
 	} else {
 		fmt.Println("No running containers found.")
@@ -969,7 +973,7 @@ func isELRRunning() bool {
 func startRuntime() {
 	isBackground := false
 	dataDir := ""
-	
+
 	for i := 2; i < len(os.Args); i++ {
 		if os.Args[i] == "--background" {
 			isBackground = true
@@ -1023,7 +1027,7 @@ func startRuntimeBackground(dataDir string) {
 	if dataDir != "" {
 		os.Setenv("ELR_DATA_DIR", dataDir)
 	}
-	
+
 	// Get runtime instance
 	runtime, err := getRuntime(false)
 	if err != nil {
@@ -1102,7 +1106,7 @@ func getRuntime(autoStart ...bool) (*elr.Runtime, error) {
 // stopRuntime stops the ELR runtime
 func stopRuntime() {
 	fmt.Println("Stopping ELR runtime...")
-	
+
 	runtime, err := getRuntime()
 	if err != nil {
 		fmt.Printf("Error getting runtime: %v\n", err)
@@ -1120,7 +1124,7 @@ func stopRuntime() {
 // exitRuntime exits the ELR runtime
 func exitRuntime() {
 	fmt.Println("Exiting ELR runtime...")
-	
+
 	// Make HTTP request to exit runtime
 	resp, err := http.Post("http://localhost:16888/api/runtime/exit", "application/json", nil)
 	if err != nil {
@@ -1149,7 +1153,7 @@ func exitRuntime() {
 	}
 
 	fmt.Println(response["message"])
-	
+
 	// Wait for ELR to exit
 	time.Sleep(2 * time.Second)
 }
@@ -1173,13 +1177,13 @@ func printCreateContainerExamples() {
 // createContainer creates a new container
 func createContainer() {
 	fmt.Println("Creating container...")
-	
+
 	name := ""
 	image := ""
 	fileSystemIsolation := false
 	rootFSPath := ""
 	readOnlyFS := false
-	
+
 	for i := 2; i < len(os.Args); i++ {
 		if os.Args[i] == "--name" && i+1 < len(os.Args) {
 			name = os.Args[i+1]
@@ -1217,11 +1221,11 @@ func createContainer() {
 	}
 
 	config := elr.ContainerConfig{
-		Name:               name,
-		Image:              image,
+		Name:                name,
+		Image:               image,
 		FileSystemIsolation: fileSystemIsolation,
-		RootFSPath:         rootFSPath,
-		ReadOnlyFS:         readOnlyFS,
+		RootFSPath:          rootFSPath,
+		ReadOnlyFS:          readOnlyFS,
 	}
 
 	container, err := runtime.CreateContainer(config)
@@ -1231,40 +1235,10 @@ func createContainer() {
 	}
 
 	fmt.Printf("Container created successfully! ID: %s, Name: %s, Image: %s\n", container.ID, container.Name, container.Image)
-	
-	// 将容器保存到数据库
-	homeDir, _ := os.UserHomeDir()
-	if homeDir == "" {
-		homeDir = "."
-	}
-	dataDir := filepath.Join(homeDir, ".elr", "data")
-	
-	// 初始化数据库管理器
-	dbManager := database.GetDatabaseManager()
-	if err := dbManager.Initialize(dataDir); err != nil {
-		fmt.Printf("Warning: Failed to initialize database: %v\n", err)
-	} else {
-		db := dbManager.GetDataDB()
-		if db != nil {
-			containerDAO := database.NewContainerDAO(db)
-			dbContainer := &database.Container{
-				ID:            container.ID,
-				Name:          container.Name,
-				Image:         container.Image,
-				Status:        "created",
-				CPULimit:      4,
-				MemoryLimit:   8192,
-				DiskLimit:     102400,
-				CreatedAt:     time.Now(),
-			}
-			if err := containerDAO.Create(dbContainer); err != nil {
-				fmt.Printf("Warning: Failed to save container to database: %v\n", err)
-			} else {
-				fmt.Println("Container saved to database successfully")
-			}
-		}
-	}
-	
+
+	// DB 写入已由 runtime.CreateContainer() 内部 saveContainerToDB 处理，
+	// 这里不再重复写入，避免 UNIQUE 约束冲突
+
 	if fileSystemIsolation {
 		fmt.Printf("File system isolation: enabled\n")
 		if rootFSPath != "" {
@@ -1279,7 +1253,7 @@ func createContainer() {
 // runContainer creates and starts a new container
 func runContainer() {
 	fmt.Println("Running container...")
-	
+
 	// Parse arguments
 	name := ""
 	image := ""
@@ -1367,9 +1341,9 @@ func ensureELRRunning() {
 func startContainer() {
 	// Ensure ELR runtime is running
 	ensureELRRunning()
-	
+
 	fmt.Println("Starting container...")
-	
+
 	// Parse arguments
 	id := ""
 	for i := 2; i < len(os.Args); i++ {
@@ -1454,9 +1428,9 @@ func startContainer() {
 func stopContainer() {
 	// Ensure ELR runtime is running
 	ensureELRRunning()
-	
+
 	fmt.Println("Stopping container...")
-	
+
 	// Parse arguments
 	id := ""
 	for i := 2; i < len(os.Args); i++ {
@@ -1547,9 +1521,9 @@ func stopContainer() {
 func listContainers() {
 	// Ensure ELR runtime is running
 	ensureELRRunning()
-	
+
 	fmt.Println("Listing containers...")
-	
+
 	runtime, err := getRuntime(false)
 	if err != nil {
 		fmt.Printf("Error getting runtime: %v\n", err)
@@ -1570,14 +1544,14 @@ func listContainers() {
 		// Fallback to local runtime container list
 		var runtimeContainerList *elr.RuntimeContainerList
 		runtimeContainerList = elr.GetRuntimeContainerList()
-		
+
 		fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", "ID", "Name", "Image", "Status", "Created")
 		fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", "--", "----", "-----", "------", "-------")
 
 		for _, container := range containers {
 			created := container.Created.Format("2006-01-02 15:04:05")
 			status := string(container.Status)
-			
+
 			// Check if container is in runtime container list
 			_, isRunning := runtimeContainerList.GetContainer(container.ID)
 			if isRunning {
@@ -1585,26 +1559,26 @@ func listContainers() {
 			} else if container.Status == elr.ContainerStatusRunning {
 				status = "has run|Norunning"
 			}
-			
+
 			fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", container.ID, container.Name, container.Image, status, created)
 		}
 	} else {
 		defer resp.Body.Close()
-		
+
 		// Check response status
 		if resp.StatusCode != http.StatusOK {
 			fmt.Printf("Error: ELR service returned status %d\n", resp.StatusCode)
 			// Fallback to local runtime container list
 			var runtimeContainerList *elr.RuntimeContainerList
 			runtimeContainerList = elr.GetRuntimeContainerList()
-			
+
 			fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", "ID", "Name", "Image", "Status", "Created")
 			fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", "--", "----", "-----", "------", "-------")
 
 			for _, container := range containers {
 				created := container.Created.Format("2006-01-02 15:04:05")
 				status := string(container.Status)
-				
+
 				// Check if container is in runtime container list
 				_, isRunning := runtimeContainerList.GetContainer(container.ID)
 				if isRunning {
@@ -1612,7 +1586,7 @@ func listContainers() {
 				} else if container.Status == elr.ContainerStatusRunning {
 					status = "has run|Norunning"
 				}
-				
+
 				fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", container.ID, container.Name, container.Image, status, created)
 			}
 		} else {
@@ -1623,14 +1597,14 @@ func listContainers() {
 				// Fallback to local runtime container list
 				var runtimeContainerList *elr.RuntimeContainerList
 				runtimeContainerList = elr.GetRuntimeContainerList()
-				
+
 				fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", "ID", "Name", "Image", "Status", "Created")
 				fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", "--", "----", "-----", "------", "-------")
 
 				for _, container := range containers {
 					created := container.Created.Format("2006-01-02 15:04:05")
 					status := string(container.Status)
-					
+
 					// Check if container is in runtime container list
 					_, isRunning := runtimeContainerList.GetContainer(container.ID)
 					if isRunning {
@@ -1638,7 +1612,7 @@ func listContainers() {
 					} else if container.Status == elr.ContainerStatusRunning {
 						status = "has run|Norunning"
 					}
-					
+
 					fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", container.ID, container.Name, container.Image, status, created)
 				}
 			} else {
@@ -1649,21 +1623,21 @@ func listContainers() {
 						runningContainerIDs[id] = true
 					}
 				}
-				
+
 				fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", "ID", "Name", "Image", "Status", "Created")
 				fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", "--", "----", "-----", "------", "-------")
 
 				for _, container := range containers {
 					created := container.Created.Format("2006-01-02 15:04:05")
 					status := string(container.Status)
-					
+
 					// Check if container is in running container list from API
 					if runningContainerIDs[container.ID] {
 						status = "has run|running"
 					} else if container.Status == elr.ContainerStatusRunning {
 						status = "has run|Norunning"
 					}
-					
+
 					fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", container.ID, container.Name, container.Image, status, created)
 				}
 			}
@@ -1676,7 +1650,7 @@ func listContainers() {
 // deleteContainer deletes a container
 func deleteContainer() {
 	fmt.Println("Deleting container...")
-	
+
 	// Parse arguments
 	id := ""
 	for i := 2; i < len(os.Args); i++ {
@@ -1708,7 +1682,7 @@ func deleteContainer() {
 // inspectContainer inspects a container
 func inspectContainer() {
 	fmt.Println("Inspecting container...")
-	
+
 	// Parse arguments
 	id := ""
 	for i := 2; i < len(os.Args); i++ {
@@ -1771,21 +1745,21 @@ func modelCommand() {
 	subcommand := os.Args[2]
 
 	switch subcommand {
-		case "list":
-			listModels()
-		case "get":
-			getModel()
-		case "download":
-			downloadModel()
-		case "delete":
-			deleteModel()
-		case "install-deps":
-			installModelDependencies()
-		default:
-			fmt.Printf("Unknown model subcommand: %s\n", subcommand)
-			printHelp()
-			os.Exit(1)
-		}
+	case "list":
+		listModels()
+	case "get":
+		getModel()
+	case "download":
+		downloadModel()
+	case "delete":
+		deleteModel()
+	case "install-deps":
+		installModelDependencies()
+	default:
+		fmt.Printf("Unknown model subcommand: %s\n", subcommand)
+		printHelp()
+		os.Exit(1)
+	}
 }
 
 // listModels 列出所有模型
@@ -2037,10 +2011,10 @@ func loadModelConfig() (*config.Config, error) {
 			Sandbox: config.SandboxConfig{},
 		}, nil
 	}
-	
+
 	// 从 ELR 配置中获取模型目录
 	modelDir := "../micro_model/model/models"
-	
+
 	// 优先使用任何启用的模型类型目录
 	for modelType, modelConfig := range elrConfig.Resources.ModelTypes {
 		if modelConfig.Enable && modelConfig.Dir != "" {
@@ -2049,7 +2023,7 @@ func loadModelConfig() (*config.Config, error) {
 			break
 		}
 	}
-	
+
 	// 如果没有启用的模型类型，使用任何启用的资源类型目录
 	if modelDir == "../micro_model/model/models" {
 		for resourceType, resourceConfig := range elrConfig.Resources.Types {
@@ -2060,7 +2034,7 @@ func loadModelConfig() (*config.Config, error) {
 			}
 		}
 	}
-	
+
 	// 创建配置
 	return &config.Config{
 		Model: config.ModelConfig{
@@ -2118,7 +2092,7 @@ func listSandboxes() {
 	// 解析参数
 	containerID := ""
 	runningOnly := false
-	
+
 	for i := 3; i < len(os.Args); i++ {
 		if os.Args[i] == "--container" && i+1 < len(os.Args) {
 			containerID = os.Args[i+1]
@@ -2134,26 +2108,26 @@ func listSandboxes() {
 		homeDir = "."
 	}
 	dataDir := filepath.Join(homeDir, ".elr", "data")
-	
+
 	// 初始化数据库管理器
 	dbManager := database.GetDatabaseManager()
 	if err := dbManager.Initialize(dataDir); err != nil {
 		fmt.Printf("Error: Failed to initialize database: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	db := dbManager.GetDataDB()
 	if db == nil {
 		fmt.Println("Error: Database not initialized")
 		os.Exit(1)
 	}
-	
+
 	// 使用 SandboxDAO 查询数据
 	sandboxDAO := database.NewSandboxDAO(db)
-	
+
 	var sandboxes []*database.Sandbox
 	var err error
-	
+
 	if containerID != "" {
 		// 按容器ID查询
 		sandboxes, err = sandboxDAO.ListByContainer(containerID)
@@ -2161,7 +2135,7 @@ func listSandboxes() {
 		// 查询所有沙箱
 		sandboxes, err = sandboxDAO.List(1000, 0)
 	}
-	
+
 	if err != nil {
 		fmt.Printf("Error: Failed to query sandboxes: %v\n", err)
 		os.Exit(1)
@@ -2181,7 +2155,7 @@ func listSandboxes() {
 	for _, s := range sandboxes {
 		// 检查是否在运行时列表中
 		isRunning := runningSandboxIDs[s.ID]
-		
+
 		// 获取实际状态
 		status := s.Status
 		if isRunning && status != "has run|running" {
@@ -2211,7 +2185,7 @@ func listSandboxes() {
 			createdAt = s.CreatedAt.Format("2006-01-02")
 		}
 
-		fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", 
+		fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n",
 			s.ID, s.Name, s.ContainerID, s.Status, createdAt)
 	}
 
@@ -2280,14 +2254,14 @@ func createSandbox() {
 	}
 
 	fmt.Printf("Sandbox created successfully! ID: %s, Container: %s\n", s.ID, s.Container)
-	
+
 	// 将沙箱保存到数据库
 	homeDir, _ := os.UserHomeDir()
 	if homeDir == "" {
 		homeDir = "."
 	}
 	dataDir := filepath.Join(homeDir, ".elr", "data")
-	
+
 	// 初始化数据库管理器
 	dbManager := database.GetDatabaseManager()
 	if err := dbManager.Initialize(dataDir); err != nil {
@@ -2322,7 +2296,7 @@ func findContainerFromSandboxState(sandboxID, dataDir string) (string, error) {
 	// 查找 sandbox-state.json 文件
 	// 可能在当前目录或 ELR 数据目录
 	var sandboxStatePath string
-	
+
 	// 先查找当前目录
 	if _, err := os.Stat("sandbox-state.json"); err == nil {
 		sandboxStatePath = "sandbox-state.json"
@@ -2337,19 +2311,19 @@ func findContainerFromSandboxState(sandboxID, dataDir string) (string, error) {
 			}
 		}
 	}
-	
+
 	// 读取 sandbox-state.json
 	data, err := os.ReadFile(sandboxStatePath)
 	if err != nil {
 		return "", fmt.Errorf("failed to read sandbox-state.json: %v", err)
 	}
-	
+
 	// 解析 JSON
 	var sandboxes []map[string]interface{}
 	if err := json.Unmarshal(data, &sandboxes); err != nil {
 		return "", fmt.Errorf("failed to parse sandbox-state.json: %v", err)
 	}
-	
+
 	// 查找沙箱
 	for _, sandbox := range sandboxes {
 		if id, ok := sandbox["id"].(string); ok && id == sandboxID {
@@ -2358,7 +2332,7 @@ func findContainerFromSandboxState(sandboxID, dataDir string) (string, error) {
 			}
 		}
 	}
-	
+
 	return "", fmt.Errorf("sandbox %s not found in sandbox-state.json", sandboxID)
 }
 
@@ -2808,16 +2782,16 @@ func runModelInSandbox() {
 			fmt.Printf("Output: %s\n", output)
 			return
 		}
-		
+
 		fmt.Printf("Starting model %s in sandbox %s in background...\n", modelID, sandboxID)
-		
+
 		// 创建后台进程
 		execPath, err := os.Executable()
 		if err != nil {
 			fmt.Printf("Error getting executable path: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 构建命令参数
 		args := []string{"sandbox", "run-model", "--sandbox-id", sandboxID, "--model-id", modelID}
 		if input != "" {
@@ -2826,7 +2800,7 @@ func runModelInSandbox() {
 			// 如果没有输入，提供一个默认输入以避免交互式模式
 			args = append(args, "--input", "Background run")
 		}
-		
+
 		// 启动后台进程
 		cmd := exec.Command(execPath, args...)
 		// 重定向输出到null，避免阻塞终端
@@ -2836,15 +2810,15 @@ func runModelInSandbox() {
 		cmd.SysProcAttr = &syscall.SysProcAttr{
 			CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP,
 		}
-		
+
 		if err := cmd.Start(); err != nil {
 			fmt.Printf("Error starting model in background: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 立即释放进程资源
 		cmd.Process.Release()
-		
+
 		fmt.Printf("Model started in background with PID: %d\n", cmd.Process.Pid)
 		return
 	}
@@ -2853,7 +2827,7 @@ func runModelInSandbox() {
 	if interactive || (input == "" && !background) {
 		fmt.Printf("Starting interactive model session for %s in sandbox %s...\n", modelID, sandboxID)
 		fmt.Println("Type 'exit' to quit, 'help' for help")
-		
+
 		// 进入交互循环
 		reader := bufio.NewReader(os.Stdin)
 		for {
@@ -2868,10 +2842,10 @@ func runModelInSandbox() {
 				fmt.Printf("Error reading input: %v\n", err)
 				continue
 			}
-			
+
 			// 去除换行符和空格
 			input = strings.TrimSpace(input)
-			
+
 			// 处理特殊命令
 			if input == "exit" || input == "quit" {
 				fmt.Println("Exiting interactive session...")
@@ -2883,14 +2857,14 @@ func runModelInSandbox() {
 				fmt.Println("  Any other text - Send to model as input")
 				continue
 			}
-			
+
 			// 运行模型
 			output, err := sandboxManager.RunModel(sandboxID, modelID, input)
 			if err != nil {
 				fmt.Printf("Error running model: %v\n", err)
 				continue
 			}
-			
+
 			fmt.Printf("Output: %s\n", output)
 		}
 		return
@@ -2912,7 +2886,7 @@ func runModelInSandbox() {
 func checkStatus() {
 	// Ensure ELR runtime is running
 	ensureELRRunning()
-	
+
 	// 检查是否有参数
 	checkAll := true
 	checkContainers := false
@@ -2920,12 +2894,12 @@ func checkStatus() {
 	checkModels := false
 	checkAPI := false
 	checkResources := false
-	
+
 	// 存储 ID 参数
 	containerID := ""
 	sandboxID := ""
 	modelID := ""
-	
+
 	// 解析参数
 	if len(os.Args) > 2 {
 		checkAll = false
@@ -2964,7 +2938,7 @@ func checkStatus() {
 			}
 		}
 	}
-	
+
 	// 如果没有指定参数，检查所有，但不包括资源状态
 	if checkAll {
 		checkContainers = true
@@ -2973,9 +2947,9 @@ func checkStatus() {
 		checkAPI = true
 		checkResources = false
 	}
-	
+
 	fmt.Println("Checking ELR system status...")
-	
+
 	// 检查容器状态
 	if checkContainers {
 		fmt.Println("\n=== Container Status ===")
@@ -2984,7 +2958,7 @@ func checkStatus() {
 			fmt.Printf("Error getting runtime: %v\n", err)
 		} else {
 			containers := runtime.ListContainers()
-			
+
 			// Get running containers from API
 			resp, err := http.Get("http://localhost:16888/api/container/running")
 			if err != nil {
@@ -2992,7 +2966,7 @@ func checkStatus() {
 				// Fallback to local runtime container list
 				var runtimeContainerList *elr.RuntimeContainerList
 				runtimeContainerList = elr.GetRuntimeContainerList()
-				
+
 				if len(containers) == 0 {
 					fmt.Println("No containers found")
 				} else if containerID != "" {
@@ -3004,7 +2978,7 @@ func checkStatus() {
 							fmt.Printf("ID: %s\n", container.ID)
 							fmt.Printf("Name: %s\n", container.Name)
 							fmt.Printf("Image: %s\n", container.Image)
-							
+
 							// Check if container is in runtime container list
 							status := string(container.Status)
 							_, isRunning := runtimeContainerList.GetContainer(container.ID)
@@ -3013,7 +2987,7 @@ func checkStatus() {
 							} else if container.Status == elr.ContainerStatusRunning {
 								status = "has run|Norunning"
 							}
-							
+
 							fmt.Printf("Status: %s\n", status)
 							fmt.Printf("Created: %s\n", container.Created.Format("2006-01-02 15:04:05"))
 							break
@@ -3029,7 +3003,7 @@ func checkStatus() {
 					for _, container := range containers {
 						created := container.Created.Format("2006-01-02 15:04:05")
 						status := string(container.Status)
-						
+
 						// Check if container is in runtime container list
 						_, isRunning := runtimeContainerList.GetContainer(container.ID)
 						if isRunning {
@@ -3037,21 +3011,21 @@ func checkStatus() {
 						} else if container.Status == elr.ContainerStatusRunning {
 							status = "has run|Norunning"
 						}
-						
+
 						fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", container.ID, container.Name, container.Image, status, created)
 					}
 					fmt.Printf("\nTotal containers: %d\n", len(containers))
 				}
 			} else {
 				defer resp.Body.Close()
-				
+
 				// Check response status
 				if resp.StatusCode != http.StatusOK {
 					fmt.Printf("Error: ELR service returned status %d\n", resp.StatusCode)
 					// Fallback to local runtime container list
 					var runtimeContainerList *elr.RuntimeContainerList
 					runtimeContainerList = elr.GetRuntimeContainerList()
-					
+
 					if len(containers) == 0 {
 						fmt.Println("No containers found")
 					} else if containerID != "" {
@@ -3063,7 +3037,7 @@ func checkStatus() {
 								fmt.Printf("ID: %s\n", container.ID)
 								fmt.Printf("Name: %s\n", container.Name)
 								fmt.Printf("Image: %s\n", container.Image)
-								
+
 								// Check if container is in runtime container list
 								status := string(container.Status)
 								_, isRunning := runtimeContainerList.GetContainer(container.ID)
@@ -3072,7 +3046,7 @@ func checkStatus() {
 								} else if container.Status == elr.ContainerStatusRunning {
 									status = "has run|Norunning"
 								}
-								
+
 								fmt.Printf("Status: %s\n", status)
 								fmt.Printf("Created: %s\n", container.Created.Format("2006-01-02 15:04:05"))
 								break
@@ -3088,7 +3062,7 @@ func checkStatus() {
 						for _, container := range containers {
 							created := container.Created.Format("2006-01-02 15:04:05")
 							status := string(container.Status)
-							
+
 							// Check if container is in runtime container list
 							_, isRunning := runtimeContainerList.GetContainer(container.ID)
 							if isRunning {
@@ -3096,7 +3070,7 @@ func checkStatus() {
 							} else if container.Status == elr.ContainerStatusRunning {
 								status = "has run|Norunning"
 							}
-							
+
 							fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", container.ID, container.Name, container.Image, status, created)
 						}
 						fmt.Printf("\nTotal containers: %d\n", len(containers))
@@ -3109,7 +3083,7 @@ func checkStatus() {
 						// Fallback to local runtime container list
 						var runtimeContainerList *elr.RuntimeContainerList
 						runtimeContainerList = elr.GetRuntimeContainerList()
-						
+
 						if len(containers) == 0 {
 							fmt.Println("No containers found")
 						} else if containerID != "" {
@@ -3121,7 +3095,7 @@ func checkStatus() {
 									fmt.Printf("ID: %s\n", container.ID)
 									fmt.Printf("Name: %s\n", container.Name)
 									fmt.Printf("Image: %s\n", container.Image)
-									
+
 									// Check if container is in runtime container list
 									status := string(container.Status)
 									_, isRunning := runtimeContainerList.GetContainer(container.ID)
@@ -3130,7 +3104,7 @@ func checkStatus() {
 									} else if container.Status == elr.ContainerStatusRunning {
 										status = "has run|Norunning"
 									}
-									
+
 									fmt.Printf("Status: %s\n", status)
 									fmt.Printf("Created: %s\n", container.Created.Format("2006-01-02 15:04:05"))
 									break
@@ -3146,7 +3120,7 @@ func checkStatus() {
 							for _, container := range containers {
 								created := container.Created.Format("2006-01-02 15:04:05")
 								status := string(container.Status)
-								
+
 								// Check if container is in runtime container list
 								_, isRunning := runtimeContainerList.GetContainer(container.ID)
 								if isRunning {
@@ -3154,7 +3128,7 @@ func checkStatus() {
 								} else if container.Status == elr.ContainerStatusRunning {
 									status = "has run|Norunning"
 								}
-								
+
 								fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", container.ID, container.Name, container.Image, status, created)
 							}
 							fmt.Printf("\nTotal containers: %d\n", len(containers))
@@ -3167,7 +3141,7 @@ func checkStatus() {
 								runningContainerIDs[id] = true
 							}
 						}
-						
+
 						if len(containers) == 0 {
 							fmt.Println("No containers found")
 						} else if containerID != "" {
@@ -3179,7 +3153,7 @@ func checkStatus() {
 									fmt.Printf("ID: %s\n", container.ID)
 									fmt.Printf("Name: %s\n", container.Name)
 									fmt.Printf("Image: %s\n", container.Image)
-									
+
 									// Check if container is in running container list from API
 									status := string(container.Status)
 									if runningContainerIDs[container.ID] {
@@ -3187,7 +3161,7 @@ func checkStatus() {
 									} else if container.Status == elr.ContainerStatusRunning {
 										status = "has run|Norunning"
 									}
-									
+
 									fmt.Printf("Status: %s\n", status)
 									fmt.Printf("Created: %s\n", container.Created.Format("2006-01-02 15:04:05"))
 									break
@@ -3203,14 +3177,14 @@ func checkStatus() {
 							for _, container := range containers {
 								created := container.Created.Format("2006-01-02 15:04:05")
 								status := string(container.Status)
-								
+
 								// Check if container is in running container list from API
 								if runningContainerIDs[container.ID] {
 									status = "has run|running"
 								} else if container.Status == elr.ContainerStatusRunning {
 									status = "has run|Norunning"
 								}
-								
+
 								fmt.Printf("%-20s %-15s %-15s %-25s %-20s\n", container.ID, container.Name, container.Image, status, created)
 							}
 							fmt.Printf("\nTotal containers: %d\n", len(containers))
@@ -3220,7 +3194,7 @@ func checkStatus() {
 			}
 		}
 	}
-	
+
 	// 检查沙箱状态
 	if checkSandboxes {
 		fmt.Println("\n=== Sandbox Status ===")
@@ -3298,7 +3272,7 @@ func checkStatus() {
 			fmt.Printf("\nTotal sandboxes: %d\n", len(sandboxes))
 		}
 	}
-	
+
 	// 检查模型状态
 	if checkModels {
 		fmt.Println("\n=== Model Status ===")
@@ -3370,18 +3344,18 @@ func checkStatus() {
 			}
 		}
 	}
-	
+
 	// 检查API服务状态
 	if checkAPI {
 		fmt.Println("\n=== API Service Status ===")
 		// 这里可以添加API服务状态检查逻辑
 		fmt.Println("API service status: Not implemented yet")
 	}
-	
+
 	// 检查资源使用情况
 	if checkResources {
 		fmt.Println("\n=== Resource Usage Status ===")
-		
+
 		// 调用 API 获取容器资源使用情况
 		resp, err := http.Get("http://localhost:16888/api/container/resources")
 		if err != nil {
@@ -3390,9 +3364,9 @@ func checkStatus() {
 			// Fallback to local resource check
 			// 创建监控服务
 			monitorConfig := &config.MonitoringConfig{
-				Enabled:         true,
-				PrometheusPort:  9090,
-				Interval:        10,
+				Enabled:        true,
+				PrometheusPort: 9090,
+				Interval:       10,
 			}
 			// 获取 runtime 实例
 			runtime, err := getRuntime()
@@ -3410,16 +3384,16 @@ func checkStatus() {
 			}
 		} else {
 			defer resp.Body.Close()
-			
+
 			// Check response status
 			if resp.StatusCode != http.StatusOK {
 				fmt.Printf("Error: ELR service returned status %d\n", resp.StatusCode)
 				// Fallback to local resource check
 				// 创建监控服务
 				monitorConfig := &config.MonitoringConfig{
-					Enabled:         true,
-					PrometheusPort:  9090,
-					Interval:        10,
+					Enabled:        true,
+					PrometheusPort: 9090,
+					Interval:       10,
 				}
 				// 获取 runtime 实例
 				runtime, err := getRuntime()
@@ -3443,9 +3417,9 @@ func checkStatus() {
 					// Fallback to local resource check
 					// 创建监控服务
 					monitorConfig := &config.MonitoringConfig{
-						Enabled:         true,
-						PrometheusPort:  9090,
-						Interval:        10,
+						Enabled:        true,
+						PrometheusPort: 9090,
+						Interval:       10,
 					}
 					// 获取 runtime 实例
 					runtime, err := getRuntime()
@@ -3497,7 +3471,7 @@ func checkStatus() {
 			}
 		}
 	}
-	
+
 	fmt.Println("\nStatus check completed!")
 }
 
@@ -3505,7 +3479,7 @@ func checkStatus() {
 func interactWithModel() {
 	// 解析参数
 	var sandboxID, modelID string
-	
+
 	for i := 2; i < len(os.Args); i++ {
 		switch os.Args[i] {
 		case "--sandbox-id":
@@ -3530,37 +3504,37 @@ func interactWithModel() {
 			os.Exit(1)
 		}
 	}
-	
+
 	// 检查参数
 	if sandboxID == "" || modelID == "" {
 		fmt.Println("Error: Missing required parameters")
 		fmt.Println("Usage: elr interact --sandbox-id <sandbox-id> --model-id <model-id>")
 		os.Exit(1)
 	}
-	
+
 	fmt.Printf("Connecting to model %s in sandbox %s...\n", modelID, sandboxID)
-	
+
 	// 加载模型配置
 	modelConfig, err := loadModelConfig()
 	if err != nil {
 		fmt.Printf("Error loading model config: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 创建模型管理器
 	modelManager, err := model.NewModelManager(modelConfig)
 	if err != nil {
 		fmt.Printf("Error creating model manager: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 创建沙箱管理器
 	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
 	if err != nil {
 		fmt.Printf("Error creating sandbox manager: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 检查模型是否已加载
 	if !modelManager.IsModelLoaded(modelID) {
 		// 加载模型
@@ -3569,37 +3543,37 @@ func interactWithModel() {
 			os.Exit(1)
 		}
 	}
-	
+
 	// 切换到该模型
 	if err := modelManager.SwitchModel(modelID); err != nil {
 		fmt.Printf("Error switching to model: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 加载沙箱
 	sandbox, err := sandboxManager.GetSandbox(sandboxID)
 	if err != nil {
 		fmt.Printf("Error getting sandbox: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 检查模型是否在沙箱中
 	if _, ok := sandbox.Models[modelID]; !ok {
 		fmt.Printf("Error: Model %s not found in sandbox %s\n", modelID, sandboxID)
 		os.Exit(1)
 	}
-	
+
 	// 检查模型状态
 	modelInfo := sandbox.Models[modelID]
 	if modelInfo.Status != "running" {
 		fmt.Printf("Error: Model %s is not running (status: %s)\n", modelID, modelInfo.Status)
 		os.Exit(1)
 	}
-	
+
 	fmt.Printf("Successfully connected to model %s in sandbox %s\n", modelID, sandboxID)
 	fmt.Println("Enter your input below. Type 'exit' to quit.")
 	fmt.Println("=======================================")
-	
+
 	// 进入交互式终端
 	scanner := bufio.NewScanner(os.Stdin)
 	for {
@@ -3607,16 +3581,16 @@ func interactWithModel() {
 		if !scanner.Scan() {
 			break
 		}
-		
+
 		input := scanner.Text()
 		if input == "exit" {
 			break
 		}
-		
+
 		if input == "" {
 			continue
 		}
-		
+
 		// 获取活动模型
 		activeModel := modelManager.GetActiveModel()
 		if activeModel == nil {
@@ -3631,22 +3605,22 @@ func interactWithModel() {
 				continue
 			}
 		}
-		
+
 		// 运行模型
 		output, err := activeModel.Adapter.Run(input)
 		if err != nil {
 			fmt.Printf("Error running model: %v\n", err)
 			continue
 		}
-		
+
 		// 显示模型输出
 		fmt.Printf("%s\n", output)
 	}
-	
+
 	if err := scanner.Err(); err != nil {
 		fmt.Printf("Error reading input: %v\n", err)
 	}
-	
+
 	fmt.Println("=======================================")
 	fmt.Println("Interactive session ended.")
 }
@@ -3655,7 +3629,7 @@ func interactWithModel() {
 func stopModel() {
 	// 解析参数
 	var modelID, sandboxID string
-	
+
 	for i := 2; i < len(os.Args); i++ {
 		switch os.Args[i] {
 		case "--model-id":
@@ -3680,54 +3654,54 @@ func stopModel() {
 			os.Exit(1)
 		}
 	}
-	
+
 	// 检查参数
 	if modelID == "" {
 		fmt.Println("Error: Missing required parameter --model-id")
 		fmt.Println("Usage: elr stop-model --model-id <model-id> [--sandbox-id <sandbox-id>]")
 		os.Exit(1)
 	}
-	
+
 	fmt.Printf("Checking model %s status...\n", modelID)
-	
+
 	// 加载模型配置
 	modelConfig, err := loadModelConfig()
 	if err != nil {
 		fmt.Printf("Error loading model config: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 创建模型管理器
 	modelManager, err := model.NewModelManager(modelConfig)
 	if err != nil {
 		fmt.Printf("Error creating model manager: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 创建沙箱管理器
 	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
 	if err != nil {
 		fmt.Printf("Error creating sandbox manager: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 检查模型是否在任何沙箱中运行
 	sandboxes := sandboxManager.ListSandboxes()
 	modelRunning := false
 	runningSandboxes := []string{}
-	
+
 	for _, s := range sandboxes {
 		if modelInfo, ok := s.Models[modelID]; ok && modelInfo.Status == "running" {
 			modelRunning = true
 			runningSandboxes = append(runningSandboxes, s.ID)
 		}
 	}
-	
+
 	if !modelRunning {
 		fmt.Printf("Model %s is not running in any sandbox\n", modelID)
 		return
 	}
-	
+
 	// 如果指定了沙箱ID
 	if sandboxID != "" {
 		// 检查模型是否在指定沙箱中运行
@@ -3736,17 +3710,17 @@ func stopModel() {
 			fmt.Printf("Error getting sandbox: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		if modelInfo, ok := sandbox.Models[modelID]; !ok || modelInfo.Status != "running" {
 			fmt.Printf("Model %s is not running in sandbox %s\n", modelID, sandboxID)
 			return
 		}
-		
+
 		fmt.Printf("Stopping model %s in sandbox %s...\n", modelID, sandboxID)
-		
+
 		// 停止模型（修改状态为stopped）
 		sandbox.Models[modelID].Status = "stopped"
-		
+
 		// 保存沙箱信息
 		// 由于saveSandboxes是包私有方法，我们需要通过其他方式保存
 		// 这里我们通过停止沙箱然后重新加载来模拟保存
@@ -3754,29 +3728,29 @@ func stopModel() {
 	} else {
 		// 停止所有沙箱中的模型
 		fmt.Printf("Stopping model %s in all sandboxes...\n", modelID)
-		
+
 		for _, s := range runningSandboxes {
 			fmt.Printf("Stopping model %s in sandbox %s...\n", modelID, s)
-			
+
 			// 获取沙箱
 			sandbox, err := sandboxManager.GetSandbox(s)
 			if err != nil {
 				fmt.Printf("Error getting sandbox: %v\n", s, err)
 				continue
 			}
-			
+
 			// 停止模型（修改状态为stopped）
 			sandbox.Models[modelID].Status = "stopped"
-			
+
 			fmt.Printf("Model %s stopped successfully in sandbox %s!\n", modelID, s)
 		}
-		
+
 		// 从模型管理器中停止模型（如果它是活动模型）
 		activeModel := modelManager.GetActiveModel()
 		if activeModel != nil && activeModel.Model.ID == modelID {
 			// 这里可以添加逻辑来停止模型的活动状态
 		}
-		
+
 		fmt.Printf("Model %s stopped successfully in all sandboxes!\n", modelID)
 	}
 }
@@ -4075,7 +4049,7 @@ func startAPIServices() {
 	publicPort := 0
 	desktopPort := 0
 	modelPort := 0
-	
+
 	for i := 3; i < len(os.Args); i++ {
 		switch os.Args[i] {
 		case "--api-type":
@@ -4105,14 +4079,14 @@ func startAPIServices() {
 			}
 		}
 	}
-	
+
 	// 加载API服务状态，获取当前配置
 	status, err := loadAPIServiceStatus()
 	if err != nil {
 		fmt.Printf("Error: Failed to load API service status: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	// 使用配置中的地址和端口
 	switch apiType {
 	case "all":
@@ -4156,13 +4130,13 @@ func startAPIServices() {
 			}
 		}
 	}
-	
+
 	// 检查地址和端口是否有效
 	if address == "" {
 		fmt.Println("Error: No address specified and no enabled API address found")
 		os.Exit(1)
 	}
-	
+
 	switch apiType {
 	case "all":
 		if publicPort == 0 || desktopPort == 0 || modelPort == 0 {
@@ -4185,8 +4159,6 @@ func startAPIServices() {
 			os.Exit(1)
 		}
 	}
-
-
 
 	// 检查端口是否被占用
 	switch apiType {
@@ -4284,7 +4256,7 @@ func startAPIServices() {
 			fmt.Printf("Error starting Public API: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 启动Desktop API
 		fmt.Println("Starting Desktop API...")
 		desktopServer := api.NewDesktopAPIServer(desktopPort)
@@ -4293,7 +4265,7 @@ func startAPIServices() {
 			fmt.Printf("Error starting Desktop API: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 启动Model API
 		fmt.Println("Starting Model API...")
 		// 加载模型配置
@@ -4302,48 +4274,48 @@ func startAPIServices() {
 			fmt.Printf("Error loading model config: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建模型管理器
 		modelManager, err := model.NewModelManager(modelConfig)
 		if err != nil {
 			fmt.Printf("Error creating model manager: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建容器管理器
 		containerManager, err := container.NewContainerManager(&modelConfig.Container)
 		if err != nil {
 			fmt.Printf("Error creating container manager: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建沙箱运行时
 		sandboxRuntime, err := sandbox.NewSandboxRuntime(modelConfig)
 		if err != nil {
 			fmt.Printf("Error creating sandbox runtime: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 获取 runtime 实例
 		runtime, err := getRuntime()
 		if err != nil {
 			fmt.Printf("Error getting runtime: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建监控服务
 		monitorService, err := monitor.NewMonitorService(&modelConfig.Monitoring, runtime)
 		if err != nil {
 			fmt.Printf("Error creating monitor service: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建模型API服务器配置
 		serverConfig := &config.ServerConfig{
 			Host: address,
 			Port: modelPort,
 		}
-		
+
 		// 创建并启动Model API服务器
 		modelServer := api.NewModelAPIServer(serverConfig, modelManager, containerManager, sandboxRuntime, monitorService)
 		apiServiceManager.RegisterService("model", modelServer)
@@ -4378,48 +4350,48 @@ func startAPIServices() {
 			fmt.Printf("Error loading model config: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建模型管理器
 		modelManager, err := model.NewModelManager(modelConfig)
 		if err != nil {
 			fmt.Printf("Error creating model manager: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建容器管理器
 		containerManager, err := container.NewContainerManager(&modelConfig.Container)
 		if err != nil {
 			fmt.Printf("Error creating container manager: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建沙箱运行时
 		sandboxRuntime, err := sandbox.NewSandboxRuntime(modelConfig)
 		if err != nil {
 			fmt.Printf("Error creating sandbox runtime: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 获取 runtime 实例
 		runtime, err := getRuntime()
 		if err != nil {
 			fmt.Printf("Error getting runtime: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建监控服务
 		monitorService, err := monitor.NewMonitorService(&modelConfig.Monitoring, runtime)
 		if err != nil {
 			fmt.Printf("Error creating monitor service: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建模型API服务器配置
 		serverConfig := &config.ServerConfig{
 			Host: address,
 			Port: modelPort,
 		}
-		
+
 		// 创建并启动Model API服务器
 		modelServer := api.NewModelAPIServer(serverConfig, modelManager, containerManager, sandboxRuntime, monitorService)
 		apiServiceManager.RegisterService("model", modelServer)
@@ -4494,7 +4466,7 @@ func startAPIServices() {
 		if err := saveAPIServiceStatus(savedStatus); err != nil {
 			fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 		}
-		
+
 		fmt.Println("All API services started successfully!")
 		fmt.Printf("Public API: http://%s:%d\n", address, publicPort)
 		fmt.Printf("Desktop API: http://%s:%d\n", address, desktopPort)
@@ -4552,7 +4524,7 @@ func startAPIServices() {
 		if err := saveAPIServiceStatus(status); err != nil {
 			fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 		}
-		
+
 		fmt.Println("Public API started successfully!")
 		fmt.Printf("Public API: http://%s:%d\n", address, publicPort)
 	case "desktop":
@@ -4608,7 +4580,7 @@ func startAPIServices() {
 		if err := saveAPIServiceStatus(status); err != nil {
 			fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 		}
-		
+
 		fmt.Println("Desktop API started successfully!")
 		fmt.Printf("Desktop API: http://%s:%d\n", address, desktopPort)
 	case "model":
@@ -4664,7 +4636,7 @@ func startAPIServices() {
 		if err := saveAPIServiceStatus(status); err != nil {
 			fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 		}
-		
+
 		fmt.Println("Model API started successfully!")
 		fmt.Printf("Model API: http://%s:%d\n", address, modelPort)
 	default:
@@ -4724,7 +4696,7 @@ func startAPIServicesBackground() {
 	publicPort := 0
 	desktopPort := 0
 	modelPort := 0
-	
+
 	for i := 3; i < len(os.Args); i++ {
 		switch os.Args[i] {
 		case "--api-type":
@@ -4757,13 +4729,13 @@ func startAPIServicesBackground() {
 			apiType = os.Args[i]
 		}
 	}
-	
+
 	// 加载配置文件
 	elrConfig, err := loadConfig()
 	if err != nil {
 		fmt.Printf("Warning: Failed to load config: %v\n", err)
 	}
-	
+
 	// 加载API服务状态，获取当前配置
 	status, err := loadAPIServiceStatus()
 	if err != nil {
@@ -4813,12 +4785,12 @@ func startAPIServicesBackground() {
 			}
 		}
 	}
-	
+
 	// 如果地址为空，使用配置文件中的默认地址
 	if address == "" {
 		address = "localhost"
 	}
-	
+
 	// 如果端口为0，使用配置文件中的默认端口
 	if publicPort == 0 && elrConfig != nil {
 		publicPort = elrConfig.Network.APIPorts.PublicAPI
@@ -4829,7 +4801,7 @@ func startAPIServicesBackground() {
 	if modelPort == 0 && elrConfig != nil {
 		modelPort = elrConfig.Network.APIPorts.ModelAPI
 	}
-	
+
 	// 如果端口仍然为0，使用默认值
 	if publicPort == 0 {
 		publicPort = 8080
@@ -4985,7 +4957,7 @@ func startAPIServicesBackground() {
 			fmt.Printf("Error starting Public API: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 启动Desktop API
 		fmt.Println("Starting Desktop API...")
 		desktopServer := api.NewDesktopAPIServer(desktopPort)
@@ -4994,7 +4966,7 @@ func startAPIServicesBackground() {
 			fmt.Printf("Error starting Desktop API: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 启动Model API
 		fmt.Println("Starting Model API...")
 		// 加载模型配置
@@ -5003,48 +4975,48 @@ func startAPIServicesBackground() {
 			fmt.Printf("Error loading model config: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建模型管理器
 		modelManager, err := model.NewModelManager(modelConfig)
 		if err != nil {
 			fmt.Printf("Error creating model manager: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建容器管理器
 		containerManager, err := container.NewContainerManager(&modelConfig.Container)
 		if err != nil {
 			fmt.Printf("Error creating container manager: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建沙箱运行时
 		sandboxRuntime, err := sandbox.NewSandboxRuntime(modelConfig)
 		if err != nil {
 			fmt.Printf("Error creating sandbox runtime: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 获取 runtime 实例
 		runtime, err := getRuntime()
 		if err != nil {
 			fmt.Printf("Error getting runtime: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建监控服务
 		monitorService, err := monitor.NewMonitorService(&modelConfig.Monitoring, runtime)
 		if err != nil {
 			fmt.Printf("Error creating monitor service: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建模型API服务器配置
 		serverConfig := &config.ServerConfig{
 			Host: address,
 			Port: modelPort,
 		}
-		
+
 		// 创建并启动Model API服务器
 		modelServer := api.NewModelAPIServer(serverConfig, modelManager, containerManager, sandboxRuntime, monitorService)
 		apiServiceManager.RegisterService("model", modelServer)
@@ -5079,48 +5051,48 @@ func startAPIServicesBackground() {
 			fmt.Printf("Error loading model config: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建模型管理器
 		modelManager, err := model.NewModelManager(modelConfig)
 		if err != nil {
 			fmt.Printf("Error creating model manager: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建容器管理器
 		containerManager, err := container.NewContainerManager(&modelConfig.Container)
 		if err != nil {
 			fmt.Printf("Error creating container manager: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建沙箱运行时
 		sandboxRuntime, err := sandbox.NewSandboxRuntime(modelConfig)
 		if err != nil {
 			fmt.Printf("Error creating sandbox runtime: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 获取 runtime 实例
 		runtime, err := getRuntime()
 		if err != nil {
 			fmt.Printf("Error getting runtime: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建监控服务
 		monitorService, err := monitor.NewMonitorService(&modelConfig.Monitoring, runtime)
 		if err != nil {
 			fmt.Printf("Error creating monitor service: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 创建模型API服务器配置
 		serverConfig := &config.ServerConfig{
 			Host: address,
 			Port: modelPort,
 		}
-		
+
 		// 创建并启动Model API服务器
 		modelServer := api.NewModelAPIServer(serverConfig, modelManager, containerManager, sandboxRuntime, monitorService)
 		apiServiceManager.RegisterService("model", modelServer)
@@ -5195,7 +5167,7 @@ func startAPIServicesBackground() {
 		if err := saveAPIServiceStatus(savedStatus); err != nil {
 			fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 		}
-		
+
 		fmt.Println("All API services started successfully!")
 		fmt.Printf("Public API: http://%s:%d\n", address, publicPort)
 		fmt.Printf("Desktop API: http://%s:%d\n", address, desktopPort)
@@ -5253,7 +5225,7 @@ func startAPIServicesBackground() {
 		if err := saveAPIServiceStatus(status); err != nil {
 			fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 		}
-		
+
 		fmt.Println("Public API started successfully!")
 		fmt.Printf("Public API: http://%s:%d\n", address, publicPort)
 	case "desktop":
@@ -5309,7 +5281,7 @@ func startAPIServicesBackground() {
 		if err := saveAPIServiceStatus(status); err != nil {
 			fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 		}
-		
+
 		fmt.Println("Desktop API started successfully!")
 		fmt.Printf("Desktop API: http://%s:%d\n", address, desktopPort)
 	case "model":
@@ -5365,7 +5337,7 @@ func startAPIServicesBackground() {
 		if err := saveAPIServiceStatus(status); err != nil {
 			fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 		}
-		
+
 		fmt.Println("Model API started successfully!")
 		fmt.Printf("Model API: http://%s:%d\n", address, modelPort)
 	default:
@@ -5561,12 +5533,12 @@ func stopAPIServices() {
 		} else {
 			fmt.Println("All API services stopped successfully using taskkill")
 		}
-		
+
 		// 清理PID文件
 		deleteAPIServicePID("public")
 		deleteAPIServicePID("desktop")
 		deleteAPIServicePID("model")
-		
+
 		// 更新API服务状态
 		status.Public.Current.Running = false
 		status.Desktop.Current.Running = false
@@ -5574,28 +5546,28 @@ func stopAPIServices() {
 	case "public":
 		// 停止Public API
 		stopAPIService("public", status.Public.Current.Port)
-		
+
 		// 清理PID文件
 		deleteAPIServicePID("public")
-		
+
 		// 更新API服务状态
 		status.Public.Current.Running = false
 	case "desktop":
 		// 停止Desktop API
 		stopAPIService("desktop", status.Desktop.Current.Port)
-		
+
 		// 清理PID文件
 		deleteAPIServicePID("desktop")
-		
+
 		// 更新API服务状态
 		status.Desktop.Current.Running = false
 	case "model":
 		// 停止Model API
 		stopAPIService("model", status.Model.Current.Port)
-		
+
 		// 清理PID文件
 		deleteAPIServicePID("model")
-		
+
 		// 更新API服务状态
 		status.Model.Current.Running = false
 	default:
@@ -5603,15 +5575,15 @@ func stopAPIServices() {
 		printHelp()
 		os.Exit(1)
 	}
-	
+
 	// 保存API服务状态
 	if err := saveAPIServiceStatus(status); err != nil {
 		fmt.Printf("Warning: Failed to save API service status: %v\n", err)
 	}
-	
+
 	// 等待一点时间让服务完全停止
 	time.Sleep(1 * time.Second)
-	
+
 	// 检查服务是否真正停止
 	fmt.Println("Verifying API services are stopped...")
 	if !isPortListening(status.Public.Current.Port) {
@@ -5619,19 +5591,19 @@ func stopAPIServices() {
 	} else {
 		fmt.Printf("Warning: Public API on port %d may still be running\n", status.Public.Current.Port)
 	}
-	
+
 	if !isPortListening(status.Desktop.Current.Port) {
 		fmt.Printf("Desktop API on port %d is stopped\n", status.Desktop.Current.Port)
 	} else {
 		fmt.Printf("Warning: Desktop API on port %d may still be running\n", status.Desktop.Current.Port)
 	}
-	
+
 	if !isPortListening(status.Model.Current.Port) {
 		fmt.Printf("Model API on port %d is stopped\n", status.Model.Current.Port)
 	} else {
 		fmt.Printf("Warning: Model API on port %d may still be running\n", status.Model.Current.Port)
 	}
-	
+
 	fmt.Println("API services stop command completed!")
 }
 
@@ -5645,7 +5617,7 @@ func stopServiceByPort(port int, serviceType string) bool {
 			taskkill /F /PID $pid
 		}
 	`, port))
-	
+
 	// 执行命令
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -5653,7 +5625,7 @@ func stopServiceByPort(port int, serviceType string) bool {
 		fmt.Printf("Command output: %s\n", string(output))
 		return false
 	}
-	
+
 	fmt.Printf("%s API stopped successfully using taskkill\n", serviceType)
 	return true
 }
@@ -5689,14 +5661,14 @@ func isAddressAccessible(address string, port int) bool {
 		// Local addresses are always accessible
 		return true
 	}
-	
+
 	// Try to resolve the address
 	ips, err := net.LookupIP(address)
 	if err != nil {
 		// Address cannot be resolved
 		return false
 	}
-	
+
 	// Try to connect to the first resolved IP on the specified port
 	for _, ip := range ips {
 		// For IPv4 addresses
@@ -5723,7 +5695,7 @@ func isAddressAccessible(address string, port int) bool {
 			return true
 		}
 	}
-	
+
 	// Address is not accessible
 	return false
 }
@@ -5748,10 +5720,6 @@ type APIServiceInfo struct {
 	Port    int    `json:"port"`
 	Running bool   `json:"running"`
 }
-
-
-
-
 
 // getStatusText 获取状态文本
 func getStatusText(running bool) string {
@@ -5782,13 +5750,13 @@ func getAPIServicePIDPath(apiType string) string {
 // saveAPIServicePID saves the API service PID to file
 func saveAPIServicePID(apiType string, pid int) error {
 	pidPath := getAPIServicePIDPath(apiType)
-	
+
 	// Create directory if it doesn't exist
 	dir := filepath.Dir(pidPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	
+
 	// Write PID to file
 	return os.WriteFile(pidPath, []byte(fmt.Sprintf("%d", pid)), 0644)
 }
@@ -5796,24 +5764,24 @@ func saveAPIServicePID(apiType string, pid int) error {
 // loadAPIServicePID loads the API service PID from file
 func loadAPIServicePID(apiType string) (int, error) {
 	pidPath := getAPIServicePIDPath(apiType)
-	
+
 	// Check if file exists
 	if _, err := os.Stat(pidPath); os.IsNotExist(err) {
 		return 0, err
 	}
-	
+
 	// Read file
 	data, err := os.ReadFile(pidPath)
 	if err != nil {
 		return 0, err
 	}
-	
+
 	// Parse PID
 	var pid int
 	if _, err := fmt.Sscanf(string(data), "%d", &pid); err != nil {
 		return 0, err
 	}
-	
+
 	return pid, nil
 }
 
@@ -5826,19 +5794,19 @@ func deleteAPIServicePID(apiType string) error {
 // saveAPIServiceStatus saves the API service status to file
 func saveAPIServiceStatus(status *APIServiceStatus) error {
 	statusPath := getAPIServiceStatusPath()
-	
+
 	// Create directory if it doesn't exist
 	dir := filepath.Dir(statusPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	
+
 	// Marshal to JSON
 	data, err := json.MarshalIndent(status, "", "  ")
 	if err != nil {
 		return err
 	}
-	
+
 	// Write to file
 	return os.WriteFile(statusPath, data, 0644)
 }
@@ -5846,7 +5814,7 @@ func saveAPIServiceStatus(status *APIServiceStatus) error {
 // loadAPIServiceStatus loads the API service status from file
 func loadAPIServiceStatus() (*APIServiceStatus, error) {
 	statusPath := getAPIServiceStatusPath()
-	
+
 	// Check if file exists
 	if _, err := os.Stat(statusPath); os.IsNotExist(err) {
 		// Return default status
@@ -5892,32 +5860,32 @@ func loadAPIServiceStatus() (*APIServiceStatus, error) {
 			},
 		}, nil
 	}
-	
+
 	// Read file
 	data, err := os.ReadFile(statusPath)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Try to unmarshal into new format first
 	status := &APIServiceStatus{}
 	if err := json.Unmarshal(data, status); err == nil {
 		// Successfully loaded new format
 		return status, nil
 	}
-	
+
 	// If new format fails, try old format
 	type OldAPIServiceStatus struct {
 		Public  APIServiceInfo `json:"public"`
 		Desktop APIServiceInfo `json:"desktop"`
 		Model   APIServiceInfo `json:"model"`
 	}
-	
+
 	oldStatus := &OldAPIServiceStatus{}
 	if err := json.Unmarshal(data, oldStatus); err != nil {
 		return nil, err
 	}
-	
+
 	// Convert old format to new format
 	newStatus := &APIServiceStatus{
 		Public: APIServiceConfig{
@@ -5936,7 +5904,7 @@ func loadAPIServiceStatus() (*APIServiceStatus, error) {
 			Alternates: []APIServiceInfo{},
 		},
 	}
-	
+
 	return newStatus, nil
 }
 
@@ -5995,28 +5963,28 @@ func checkAPIStatus() {
 	// 实际检查网络状态，不启动运行时
 	fmt.Println("API Service Status:")
 	fmt.Println("==================")
-	
+
 	// Check public API
 	publicStatus := "Stopped"
 	if isPortListening(status.Public.Current.Port) {
 		publicStatus = "Running"
 	}
 	fmt.Printf("Public API: http://%s:%d - %s\n", status.Public.Current.Address, status.Public.Current.Port, publicStatus)
-	
+
 	// Check desktop API
 	desktopStatus := "Stopped"
 	if isPortListening(status.Desktop.Current.Port) {
 		desktopStatus = "Running"
 	}
 	fmt.Printf("Desktop API: http://%s:%d - %s\n", status.Desktop.Current.Address, status.Desktop.Current.Port, desktopStatus)
-	
+
 	// Check model API
 	modelStatus := "Stopped"
 	if isPortListening(status.Model.Current.Port) {
 		modelStatus = "Running"
 	}
 	fmt.Printf("Model API: http://%s:%d - %s\n", status.Model.Current.Address, status.Model.Current.Port, modelStatus)
-	
+
 	// Check specific endpoints if services are running
 	if isPortListening(status.Public.Current.Port) {
 		// Check health endpoint
@@ -6026,7 +5994,7 @@ func checkAPIStatus() {
 		} else {
 			fmt.Printf("Health check: http://%s:%d/health - Unavailable\n", status.Public.Current.Address, status.Public.Current.Port)
 		}
-		
+
 		// Check container API endpoint
 		resp, err = http.Get(fmt.Sprintf("http://%s:%d/api/container/list", status.Public.Current.Address, status.Public.Current.Port))
 		if err == nil && resp.StatusCode == http.StatusOK {
@@ -6035,7 +6003,7 @@ func checkAPIStatus() {
 			fmt.Printf("Container API: http://%s:%d/api/container/list - Unavailable\n", status.Public.Current.Address, status.Public.Current.Port)
 		}
 	}
-	
+
 	// Check Desktop API endpoints if running
 	if isPortListening(status.Desktop.Current.Port) {
 		// Check Desktop API health endpoint
@@ -6046,7 +6014,7 @@ func checkAPIStatus() {
 			fmt.Printf("Desktop API: http://%s:%d/api/desktop/health - Unavailable\n", status.Desktop.Current.Address, status.Desktop.Current.Port)
 		}
 	}
-	
+
 	// Check Model API endpoints if running
 	if isPortListening(status.Model.Current.Port) {
 		// Check Model API health endpoint
@@ -6056,7 +6024,7 @@ func checkAPIStatus() {
 		} else {
 			fmt.Printf("Model API: http://%s:%d/health - Unavailable\n", status.Model.Current.Address, status.Model.Current.Port)
 		}
-		
+
 		// Check Model API models endpoint
 		resp, err = http.Get(fmt.Sprintf("http://%s:%d/api/models", status.Model.Current.Address, status.Model.Current.Port))
 		if err == nil && resp.StatusCode == http.StatusOK {
@@ -6508,7 +6476,7 @@ func configureAPI() {
 			// 列出所有API配置
 			fmt.Println("API Configurations:")
 			fmt.Println("==================")
-			
+
 			// Public API
 			fmt.Println("Public API:")
 			fmt.Printf("  Current: %s:%d (Running: %t)\n", status.Public.Current.Address, status.Public.Current.Port, status.Public.Current.Running)
@@ -6521,7 +6489,7 @@ func configureAPI() {
 			} else {
 				fmt.Println("  Alternatives: None")
 			}
-			
+
 			// Desktop API
 			fmt.Println("\nDesktop API:")
 			fmt.Printf("  Current: %s:%d (Running: %t)\n", status.Desktop.Current.Address, status.Desktop.Current.Port, status.Desktop.Current.Running)
@@ -6534,7 +6502,7 @@ func configureAPI() {
 			} else {
 				fmt.Println("  Alternatives: None")
 			}
-			
+
 			// Model API
 			fmt.Println("\nModel API:")
 			fmt.Printf("  Current: %s:%d (Running: %t)\n", status.Model.Current.Address, status.Model.Current.Port, status.Model.Current.Running)
@@ -6636,8 +6604,8 @@ func setupCommand() {
 	// 检查隔离类型是否有效
 	validIsolationTypes := map[string]bool{
 		"windows-container": true,
-		"wsl":              true,
-		"basic":            true,
+		"wsl":               true,
+		"basic":             true,
 	}
 
 	if !validIsolationTypes[isolationType] {
@@ -6974,14 +6942,14 @@ func deployProject() {
 	}
 
 	fmt.Printf("Project deployed successfully! Project ID: %s, Sandbox ID: %s\n", projectID, sandboxID)
-	
+
 	// 将项目部署记录保存到数据库
 	homeDir, _ := os.UserHomeDir()
 	if homeDir == "" {
 		homeDir = "."
 	}
 	dataDir := filepath.Join(homeDir, ".elr", "data")
-	
+
 	// 初始化数据库管理器
 	dbManager := database.GetDatabaseManager()
 	if err := dbManager.Initialize(dataDir); err != nil {
@@ -7220,7 +7188,6 @@ func checkProjectStatus() {
 
 	fmt.Printf("Project status: %s\n", status)
 }
-
 
 // isWindowsContainerAvailable 检查 Windows Container 功能是否可用
 func isWindowsContainerAvailable() bool {
@@ -7957,43 +7924,43 @@ func uploadCommand() {
 		// 远程URL，下载文件
 		fmt.Printf("Downloading from URL: %s\n", filePath)
 		fmt.Printf("Saving to: %s\n", targetDir)
-		
+
 		// 提取文件名
 		fileName := filepath.Base(filePath)
 		targetPath := filepath.Join(targetDir, fileName)
-		
+
 		// 下载文件
 		data, err := downloadFileFromURL(filePath)
 		if err != nil {
 			fmt.Printf("Error downloading file: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		// 保存文件
 		if err := os.WriteFile(targetPath, data, 0644); err != nil {
 			fmt.Printf("Error saving file: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		fmt.Printf("File downloaded successfully: %s\n", targetPath)
 	} else {
 		// 本地路径，复制文件或文件夹
 		fmt.Printf("Uploading from local path: %s\n", filePath)
 		fmt.Printf("Saving to: %s\n", targetDir)
-		
+
 		// 检查本地路径是否存在
 		if _, err := os.Stat(filePath); os.IsNotExist(err) {
 			fmt.Printf("Error: Local path does not exist: %s\n", filePath)
 			os.Exit(1)
 		}
-		
+
 		// 检查是文件还是文件夹
 		fileInfo, err := os.Stat(filePath)
 		if err != nil {
 			fmt.Printf("Error getting file info: %v\n", err)
 			os.Exit(1)
 		}
-		
+
 		if fileInfo.IsDir() {
 			// 复制文件夹
 			destDir := filepath.Join(targetDir, fileInfo.Name())
@@ -8007,7 +7974,7 @@ func uploadCommand() {
 			destFile := filepath.Join(targetDir, fileInfo.Name())
 			fileSize := fileInfo.Size()
 			fmt.Printf("Copying file (%d bytes)...\n", fileSize)
-			
+
 			// 打开源文件
 			srcFile, err := os.Open(filePath)
 			if err != nil {
@@ -8015,7 +7982,7 @@ func uploadCommand() {
 				os.Exit(1)
 			}
 			defer srcFile.Close()
-			
+
 			// 创建目标文件
 			dstFile, err := os.Create(destFile)
 			if err != nil {
@@ -8023,12 +7990,12 @@ func uploadCommand() {
 				os.Exit(1)
 			}
 			defer dstFile.Close()
-			
+
 			// 复制文件并显示进度
 			buffer := make([]byte, 1024*1024) // 1MB buffer
 			totalCopied := int64(0)
 			startTime := time.Now()
-			
+
 			for {
 				n, err := srcFile.Read(buffer)
 				if err != nil && err != io.EOF {
@@ -8038,14 +8005,14 @@ func uploadCommand() {
 				if n == 0 {
 					break
 				}
-				
+
 				if _, err := dstFile.Write(buffer[:n]); err != nil {
 					fmt.Printf("Error writing file: %v\n", err)
 					os.Exit(1)
 				}
-				
+
 				totalCopied += int64(n)
-				
+
 				// 显示进度
 				if fileSize > 0 {
 					percentage := float64(totalCopied) / float64(fileSize) * 100
@@ -8058,7 +8025,7 @@ func uploadCommand() {
 					}
 				}
 			}
-			
+
 			fmt.Println() // 换行
 			fmt.Printf("File uploaded successfully: %s\n", destFile)
 		}
@@ -8068,7 +8035,7 @@ func uploadCommand() {
 // getDirectorySize 计算目录大小
 func getDirectorySize(path string) (int64, error) {
 	var size int64
-	
+
 	err := filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -8078,7 +8045,7 @@ func getDirectorySize(path string) (int64, error) {
 		}
 		return nil
 	})
-	
+
 	return size, err
 }
 
@@ -8089,21 +8056,21 @@ func copyDirectory(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	
+
 	// 创建目标目录
 	if err := os.MkdirAll(dst, 0755); err != nil {
 		return err
 	}
-	
+
 	// 复制文件并显示进度
 	var totalCopied int64
 	startTime := time.Now()
-	
+
 	err = filepath.Walk(src, func(srcPath string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		
+
 		if info.IsDir() {
 			// 创建目标子目录
 			dstPath := filepath.Join(dst, strings.TrimPrefix(srcPath, src))
@@ -8111,24 +8078,24 @@ func copyDirectory(src, dst string) error {
 		} else {
 			// 复制文件
 			dstPath := filepath.Join(dst, strings.TrimPrefix(srcPath, src))
-			
+
 			// 打开源文件
 			srcFile, err := os.Open(srcPath)
 			if err != nil {
 				return err
 			}
 			defer srcFile.Close()
-			
+
 			// 创建目标文件
 			dstFile, err := os.Create(dstPath)
 			if err != nil {
 				return err
 			}
 			defer dstFile.Close()
-			
+
 			// 复制文件内容
 			buffer := make([]byte, 1024*1024) // 1MB buffer
-			
+
 			for {
 				n, err := srcFile.Read(buffer)
 				if err != nil && err != io.EOF {
@@ -8137,13 +8104,13 @@ func copyDirectory(src, dst string) error {
 				if n == 0 {
 					break
 				}
-				
+
 				if _, err := dstFile.Write(buffer[:n]); err != nil {
 					return err
 				}
-				
+
 				totalCopied += int64(n)
-				
+
 				// 显示进度
 				if totalSize > 0 {
 					percentage := float64(totalCopied) / float64(totalSize) * 100
@@ -8156,11 +8123,11 @@ func copyDirectory(src, dst string) error {
 					}
 				}
 			}
-			
+
 			return nil
 		}
 	})
-	
+
 	if err == nil {
 		fmt.Println() // 换行
 		fmt.Printf("Directory copied successfully! Total size: %.2f MB\n", float64(totalCopied)/1024/1024)
@@ -8201,7 +8168,7 @@ func startInteractiveConsole() {
 
 	for {
 		fmt.Print("ELR> ")
-		
+
 		// Read user input
 		if !scanner.Scan() {
 			break
