@@ -322,7 +322,7 @@ func (c *SandboxManagerClient) ListModels(sandboxID string) ([]string, error) {
 		return nil, fmt.Errorf("list models failed: %s", resp.Error)
 	}
 
-	var models []string
+	models := make([]string, 0)
 	if modelList, ok := resp.Data["models"].([]interface{}); ok {
 		for _, m := range modelList {
 			if s, ok := m.(string); ok {

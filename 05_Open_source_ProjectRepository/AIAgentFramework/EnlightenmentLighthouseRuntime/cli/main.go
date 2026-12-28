@@ -2083,12 +2083,6 @@ func sandboxCommand() {
 func listSandboxes() {
 	fmt.Println("Listing sandboxes...")
 
-	// 检查 ELR 是否在运行
-	if !isELRRunning() {
-		fmt.Println("Error: ELR is not running. Please start ELR first with 'elr start'")
-		os.Exit(1)
-	}
-
 	// 解析参数
 	containerID := ""
 	runningOnly := false
@@ -2102,72 +2096,50 @@ func listSandboxes() {
 		}
 	}
 
-	// 从 SQLite 数据库读取沙箱数据
-	homeDir, _ := os.UserHomeDir()
-	if homeDir == "" {
-		homeDir = "."
-	}
-	dataDir := filepath.Join(homeDir, ".elr", "data")
-
-	// 初始化数据库管理器
-	dbManager := database.GetDatabaseManager()
-	if err := dbManager.Initialize(dataDir); err != nil {
-		fmt.Printf("Error: Failed to initialize database: %v\n", err)
-		os.Exit(1)
-	}
-
-	db := dbManager.GetDataDB()
-	if db == nil {
-		fmt.Println("Error: Database not initialized")
-		os.Exit(1)
-	}
-
-	// 使用 SandboxDAO 查询数据
-	sandboxDAO := database.NewSandboxDAO(db)
-
-	var sandboxes []*database.Sandbox
-	var err error
-
+	// 通过 ELR 主进程 API 查询沙箱（与运行时数据目录保持一致）
+	endpoint := "/api/sandbox/list"
 	if containerID != "" {
-		// 按容器ID查询
-		sandboxes, err = sandboxDAO.ListByContainer(containerID)
-	} else {
-		// 查询所有沙箱
-		sandboxes, err = sandboxDAO.List(1000, 0)
+		endpoint = "/api/sandbox/container/" + containerID
 	}
 
+	resp, err := http.Get("http://localhost:16888" + endpoint)
 	if err != nil {
-		fmt.Printf("Error: Failed to query sandboxes: %v\n", err)
+		fmt.Printf("Error: ELR is not running. Please start ELR first with 'elr start' (%v)\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Printf("Error: ELR runtime API returned status %d\n", resp.StatusCode)
 		os.Exit(1)
 	}
 
-	// 获取运行时沙箱列表用于验证运行状态
-	runtimeSandboxList := elr.GetRuntimeSandboxList()
-	runningSandboxIDs := make(map[string]bool)
-	if runtimeSandboxList != nil {
-		for _, rs := range runtimeSandboxList.ListSandboxes() {
-			runningSandboxIDs[rs.SandboxID] = true
-		}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fmt.Printf("Error reading response: %v\n", err)
+		os.Exit(1)
 	}
 
-	// 过滤沙箱
-	var filtered []*database.Sandbox
-	for _, s := range sandboxes {
-		// 检查是否在运行时列表中
-		isRunning := runningSandboxIDs[s.ID]
+	var result struct {
+		Sandboxes []map[string]interface{} `json:"sandboxes"`
+		Error     string                   `json:"error"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		fmt.Printf("Error parsing response: %v\n", err)
+		os.Exit(1)
+	}
+	if result.Error != "" {
+		fmt.Printf("Error: %s\n", result.Error)
+		os.Exit(1)
+	}
 
-		// 获取实际状态
-		status := s.Status
-		if isRunning && status != "has run|running" {
-			status = "has run|running"
-		}
-
-		// 如果只显示运行中的沙箱
-		if runningOnly && status != "has run|running" {
+	// 过滤运行中的沙箱
+	filtered := make([]map[string]interface{}, 0)
+	for _, s := range result.Sandboxes {
+		status, _ := s["status"].(string)
+		if runningOnly && !strings.Contains(status, "running") {
 			continue
 		}
-
-		s.Status = status
 		filtered = append(filtered, s)
 	}
 
@@ -2176,17 +2148,12 @@ func listSandboxes() {
 		return
 	}
 
-	fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", "ID", "Name", "Container", "Status", "Created")
-	fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", "--", "----", "---------", "------", "-------")
+	fmt.Printf("%-40s %-20s %-20s %-20s\n", "ID", "Container", "Status", "Created")
+	fmt.Printf("%-40s %-20s %-20s %-20s\n", "--", "---------", "------", "-------")
 
 	for _, s := range filtered {
-		createdAt := ""
-		if !s.CreatedAt.IsZero() {
-			createdAt = s.CreatedAt.Format("2006-01-02")
-		}
-
-		fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n",
-			s.ID, s.Name, s.ContainerID, s.Status, createdAt)
+		fmt.Printf("%-40s %-20s %-20s %-20s\n",
+			s["id"], s["container_id"], s["status"], s["created_at"])
 	}
 
 	fmt.Printf("\nTotal sandboxes: %d\n", len(filtered))
@@ -2205,13 +2172,56 @@ func printSandboxCreateExamples() {
 	fmt.Println("    elr sandbox create --id elr-1779249005936134700")
 }
 
+// sandboxAPIRequest 调用 ELR 主进程沙箱 API（CLI → HTTP → IPC → 沙箱管理器）
+func sandboxAPIRequest(endpoint string, payload map[string]interface{}) (map[string]interface{}, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode request: %v", err)
+	}
+
+	resp, err := http.Post("http://localhost:16888"+endpoint, "application/json", bytes.NewBuffer(body))
+	if err != nil {
+		return nil, fmt.Errorf("failed to call ELR runtime API: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var result map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("failed to decode API response: %v", err)
+	}
+
+	if errMsg, ok := result["error"].(string); ok && errMsg != "" {
+		return result, fmt.Errorf("%s", errMsg)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return result, fmt.Errorf("ELR runtime API returned status %d", resp.StatusCode)
+	}
+
+	return result, nil
+}
+
+// runModelViaAPI 通过 HTTP → IPC 在沙箱中运行模型
+func runModelViaAPI(sandboxID, modelID, input string) (string, error) {
+	result, err := sandboxAPIRequest("/api/sandbox/run-model", map[string]interface{}{
+		"sandbox_id": sandboxID,
+		"model_id":   modelID,
+		"input":      input,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	output, _ := result["output"].(string)
+	return output, nil
+}
+
 func createSandbox() {
 	fmt.Println("Creating sandbox...")
 
 	// Parse arguments - use container ID for uniqueness
 	containerID := ""
 	for i := 3; i < len(os.Args); i++ {
-		if os.Args[i] == "--id" && i+1 < len(os.Args) {
+		if (os.Args[i] == "--id" || os.Args[i] == "--container") && i+1 < len(os.Args) {
 			containerID = os.Args[i+1]
 		} else if !strings.HasPrefix(os.Args[i], "--") {
 			// Support positional argument as container ID
@@ -2225,70 +2235,17 @@ func createSandbox() {
 		os.Exit(1)
 	}
 
-	// 加载配置
-	modelConfig, err := loadModelConfig()
-	if err != nil {
-		fmt.Printf("Error loading model config: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建模型管理器
-	modelManager, err := model.NewModelManager(modelConfig)
-	if err != nil {
-		fmt.Printf("Error creating model manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱管理器
-	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
-	if err != nil {
-		fmt.Printf("Error creating sandbox manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱
-	s, err := sandboxManager.CreateSandbox(containerID)
+	// 通过 ELR 主进程 API 创建沙箱（HTTP → IPC → 沙箱管理器）
+	result, err := sandboxAPIRequest("/api/sandbox/create", map[string]interface{}{
+		"container_id": containerID,
+	})
 	if err != nil {
 		fmt.Printf("Error creating sandbox: %v\n", err)
 		os.Exit(1)
 	}
 
-	fmt.Printf("Sandbox created successfully! ID: %s, Container: %s\n", s.ID, s.Container)
-
-	// 将沙箱保存到数据库
-	homeDir, _ := os.UserHomeDir()
-	if homeDir == "" {
-		homeDir = "."
-	}
-	dataDir := filepath.Join(homeDir, ".elr", "data")
-
-	// 初始化数据库管理器
-	dbManager := database.GetDatabaseManager()
-	if err := dbManager.Initialize(dataDir); err != nil {
-		fmt.Printf("Warning: Failed to initialize database: %v\n", err)
-	} else {
-		db := dbManager.GetDataDB()
-		if db != nil {
-			sandboxDAO := database.NewSandboxDAO(db)
-			dbSandbox := &database.Sandbox{
-				ID:          s.ID,
-				Name:        s.ID,
-				ContainerID: containerID,
-				Status:      "created",
-				CreatedAt:   time.Now(),
-			}
-			if err := sandboxDAO.Create(dbSandbox); err != nil {
-				fmt.Printf("Warning: Failed to save sandbox to database: %v\n", err)
-			} else {
-				// 创建沙箱-容器映射
-				if err := sandboxDAO.CreateMapping(s.ID, containerID); err != nil {
-					fmt.Printf("Warning: Failed to create sandbox-container mapping: %v\n", err)
-				} else {
-					fmt.Println("Sandbox saved to database successfully")
-				}
-			}
-		}
-	}
+	sandboxID, _ := result["sandbox_id"].(string)
+	fmt.Printf("Sandbox created successfully! ID: %s, Container: %s\n", sandboxID, containerID)
 }
 
 // findContainerFromSandboxState 从 sandbox-state.json 中查找沙箱所属的容器ID（兼容旧方案）
@@ -2336,60 +2293,6 @@ func findContainerFromSandboxState(sandboxID, dataDir string) (string, error) {
 	return "", fmt.Errorf("sandbox %s not found in sandbox-state.json", sandboxID)
 }
 
-// getSandboxRuntimeStatus 获取沙箱的运行时状态
-// 通过检查容器是否在运行来判断沙箱是否在运行
-func getSandboxRuntimeStatus(sandboxID, containerID string) string {
-	// 从 API 获取运行中的沙箱列表
-	resp, err := http.Get("http://localhost:16888/api/sandbox/running")
-	if err == nil {
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
-			var runningSandboxes []map[string]interface{}
-			if err := json.NewDecoder(resp.Body).Decode(&runningSandboxes); err == nil {
-				for _, sandbox := range runningSandboxes {
-					if id, ok := sandbox["id"].(string); ok && id == sandboxID {
-						// 沙箱在运行时列表中，现在检查容器是否在运行
-						resp, err := http.Get("http://localhost:16888/api/container/running")
-						if err == nil {
-							defer resp.Body.Close()
-							if resp.StatusCode == http.StatusOK {
-								var runningContainers []map[string]interface{}
-								if err := json.NewDecoder(resp.Body).Decode(&runningContainers); err == nil {
-									for _, container := range runningContainers {
-										if cid, ok := container["id"].(string); ok && cid == containerID {
-											return "has run|running"
-										}
-									}
-								}
-							}
-						}
-						// 沙箱在运行时列表但容器没运行
-						return "has run|Norunning"
-					}
-				}
-			}
-		}
-	}
-
-	// 检查沙箱状态是否在 sandbox-state.json 中是 running
-	sandboxStateFile := "./sandbox-state.json"
-	if data, err := os.ReadFile(sandboxStateFile); err == nil {
-		var sandboxes []map[string]interface{}
-		if err := json.Unmarshal(data, &sandboxes); err == nil {
-			for _, s := range sandboxes {
-				if id, ok := s["id"].(string); ok && id == sandboxID {
-					if status, ok := s["status"].(string); ok && status == "running" {
-						// 沙箱状态是 running，但容器可能不在运行
-						return "has run|Norunning"
-					}
-				}
-			}
-		}
-	}
-
-	return "stopped"
-}
-
 // startSandbox 启动沙箱
 func startSandbox() {
 	fmt.Println("Starting sandbox...")
@@ -2408,98 +2311,19 @@ func startSandbox() {
 		os.Exit(1)
 	}
 
-	// 检查 ELR 是否在运行
-	if !isELRRunning() {
-		fmt.Println("Error: ELR is not running. Please start ELR first with 'elr start'")
-		os.Exit(1)
-	}
-
-	// 获取用户主目录
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		homeDir = "."
-	}
-
-	// 构建数据目录
-	dataDir := filepath.Join(homeDir, ".elr", "data")
-
-	// 初始化沙箱-容器映射管理器
-	elr.InitSandboxContainerManager(dataDir)
-
-	// 获取沙箱所属的容器ID
-	scm := elr.GetSandboxContainerManager()
-	containerID, err := scm.GetContainerBySandbox(sandboxID)
-	if err != nil {
-		// 兼容旧方案：从 sandbox-state.json 读取容器信息
-		fmt.Printf("Sandbox not found in mapping, trying to find in sandbox-state.json...\n")
-		containerID, err = findContainerFromSandboxState(sandboxID, dataDir)
-		if err != nil {
-			fmt.Printf("Error getting container for sandbox: %v\n", err)
-			os.Exit(1)
-		}
-		// 自动创建映射关系
-		fmt.Printf("Found container from sandbox-state.json: %s\n", containerID)
-		if err := scm.AddMapping(sandboxID, containerID); err != nil {
-			fmt.Printf("Warning: failed to add mapping: %v\n", err)
-		}
-	}
-
-	// 构建请求体
-	requestBody := map[string]interface{}{
+	// 通过 ELR 主进程 API 启动沙箱（HTTP → IPC → 沙箱管理器）
+	result, err := sandboxAPIRequest("/api/sandbox/start", map[string]interface{}{
 		"sandbox_id": sandboxID,
-	}
-
-	// 序列化请求体
-	jsonBody, err := json.Marshal(requestBody)
+	})
 	if err != nil {
-		fmt.Printf("Error creating request: %v\n", err)
+		fmt.Printf("Error starting sandbox: %v\n", err)
 		os.Exit(1)
 	}
 
-	// 发送 HTTP 请求
-	resp, err := http.Post(
-		"http://localhost:16888/api/sandbox/start",
-		"application/json",
-		bytes.NewBuffer(jsonBody),
-	)
-	if err != nil {
-		fmt.Printf("Error calling API: %v\n", err)
-		os.Exit(1)
-	}
-	defer resp.Body.Close()
-
-	// 读取响应
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		fmt.Printf("Error reading response: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 解析响应
-	var result map[string]interface{}
-	if err := json.Unmarshal(body, &result); err != nil {
-		fmt.Printf("Error parsing response: %v\n", err)
-		fmt.Printf("Response: %s\n", string(body))
-		os.Exit(1)
-	}
-
-	// 检查是否成功
-	if success, ok := result["success"].(bool); ok && success {
-		if message, ok := result["message"].(string); ok {
-			fmt.Println(message)
-		}
-		if cid, ok := result["container_id"].(string); ok {
-			fmt.Printf("Sandbox started successfully! ID: %s, Container: %s\n", sandboxID, cid)
-		} else {
-			fmt.Printf("Sandbox started successfully! ID: %s\n", sandboxID)
-		}
+	if containerID, ok := result["container_id"].(string); ok {
+		fmt.Printf("Sandbox started successfully! ID: %s, Container: %s\n", sandboxID, containerID)
 	} else {
-		if errorMsg, ok := result["error"].(string); ok {
-			fmt.Printf("Error: %s\n", errorMsg)
-		} else {
-			fmt.Println("Error starting sandbox")
-		}
-		os.Exit(1)
+		fmt.Printf("Sandbox started successfully! ID: %s\n", sandboxID)
 	}
 }
 
@@ -2521,29 +2345,10 @@ func stopSandbox() {
 		os.Exit(1)
 	}
 
-	// 加载配置
-	modelConfig, err := loadModelConfig()
-	if err != nil {
-		fmt.Printf("Error loading model config: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建模型管理器
-	modelManager, err := model.NewModelManager(modelConfig)
-	if err != nil {
-		fmt.Printf("Error creating model manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱管理器
-	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
-	if err != nil {
-		fmt.Printf("Error creating sandbox manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 停止沙箱
-	if err := sandboxManager.StopSandbox(sandboxID); err != nil {
+	// 通过 ELR 主进程 API 停止沙箱（HTTP → IPC → 沙箱管理器）
+	if _, err := sandboxAPIRequest("/api/sandbox/stop", map[string]interface{}{
+		"sandbox_id": sandboxID,
+	}); err != nil {
 		fmt.Printf("Error stopping sandbox: %v\n", err)
 		os.Exit(1)
 	}
@@ -2569,29 +2374,10 @@ func deleteSandbox() {
 		os.Exit(1)
 	}
 
-	// 加载配置
-	modelConfig, err := loadModelConfig()
-	if err != nil {
-		fmt.Printf("Error loading model config: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建模型管理器
-	modelManager, err := model.NewModelManager(modelConfig)
-	if err != nil {
-		fmt.Printf("Error creating model manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱管理器
-	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
-	if err != nil {
-		fmt.Printf("Error creating sandbox manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 删除沙箱
-	if err := sandboxManager.DeleteSandbox(sandboxID); err != nil {
+	// 通过 ELR 主进程 API 删除沙箱（HTTP → IPC → 沙箱管理器）
+	if _, err := sandboxAPIRequest("/api/sandbox/delete", map[string]interface{}{
+		"sandbox_id": sandboxID,
+	}); err != nil {
 		fmt.Printf("Error deleting sandbox: %v\n", err)
 		os.Exit(1)
 	}
@@ -2624,29 +2410,11 @@ func loadModelToSandbox() {
 		os.Exit(1)
 	}
 
-	// 加载配置
-	modelConfig, err := loadModelConfig()
-	if err != nil {
-		fmt.Printf("Error loading model config: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建模型管理器
-	modelManager, err := model.NewModelManager(modelConfig)
-	if err != nil {
-		fmt.Printf("Error creating model manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱管理器
-	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
-	if err != nil {
-		fmt.Printf("Error creating sandbox manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 加载模型到沙箱
-	if err := sandboxManager.LoadModel(sandboxID, modelID); err != nil {
+	// 通过 ELR 主进程 API 加载模型到沙箱（HTTP → IPC → 沙箱管理器）
+	if _, err := sandboxAPIRequest("/api/sandbox/load-model", map[string]interface{}{
+		"sandbox_id": sandboxID,
+		"model_id":   modelID,
+	}); err != nil {
 		fmt.Printf("Error loading model into sandbox: %v\n", err)
 		os.Exit(1)
 	}
@@ -2679,29 +2447,11 @@ func unloadModelFromSandbox() {
 		os.Exit(1)
 	}
 
-	// 加载配置
-	modelConfig, err := loadModelConfig()
-	if err != nil {
-		fmt.Printf("Error loading model config: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建模型管理器
-	modelManager, err := model.NewModelManager(modelConfig)
-	if err != nil {
-		fmt.Printf("Error creating model manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱管理器
-	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
-	if err != nil {
-		fmt.Printf("Error creating sandbox manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 从沙箱卸载模型
-	if err := sandboxManager.UnloadModel(sandboxID, modelID); err != nil {
+	// 通过 ELR 主进程 API 从沙箱卸载模型（HTTP → IPC → 沙箱管理器）
+	if _, err := sandboxAPIRequest("/api/sandbox/unload-model", map[string]interface{}{
+		"sandbox_id": sandboxID,
+		"model_id":   modelID,
+	}); err != nil {
 		fmt.Printf("Error unloading model from sandbox: %v\n", err)
 		os.Exit(1)
 	}
@@ -2745,34 +2495,13 @@ func runModelInSandbox() {
 		os.Exit(1)
 	}
 
-	// 加载配置
-	modelConfig, err := loadModelConfig()
-	if err != nil {
-		fmt.Printf("Error loading model config: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建模型管理器
-	modelManager, err := model.NewModelManager(modelConfig)
-	if err != nil {
-		fmt.Printf("Error creating model manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱管理器
-	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
-	if err != nil {
-		fmt.Printf("Error creating sandbox manager: %v\n", err)
-		os.Exit(1)
-	}
-
 	// 后台运行模式
 	if background {
 		// 如果已经在后台运行，直接执行模型
 		if os.Getenv("ELR_BACKGROUND") == "1" {
 			fmt.Printf("Running model %s in sandbox %s (background mode)...\n", modelID, sandboxID)
-			// 直接运行模型
-			output, err := sandboxManager.RunModel(sandboxID, modelID, input)
+			// 通过 ELR 主进程 API 运行模型（HTTP → IPC）
+			output, err := runModelViaAPI(sandboxID, modelID, input)
 			if err != nil {
 				fmt.Printf("Error running model: %v\n", err)
 				os.Exit(1)
@@ -2858,8 +2587,8 @@ func runModelInSandbox() {
 				continue
 			}
 
-			// 运行模型
-			output, err := sandboxManager.RunModel(sandboxID, modelID, input)
+			// 通过 ELR 主进程 API 运行模型（HTTP → IPC）
+			output, err := runModelViaAPI(sandboxID, modelID, input)
 			if err != nil {
 				fmt.Printf("Error running model: %v\n", err)
 				continue
@@ -2870,8 +2599,8 @@ func runModelInSandbox() {
 		return
 	}
 
-	// 普通模式：单次运行
-	output, err := sandboxManager.RunModel(sandboxID, modelID, input)
+	// 普通模式：单次运行（HTTP → IPC）
+	output, err := runModelViaAPI(sandboxID, modelID, input)
 	if err != nil {
 		fmt.Printf("Error running model: %v\n", err)
 		os.Exit(1)
@@ -3199,77 +2928,73 @@ func checkStatus() {
 	if checkSandboxes {
 		fmt.Println("\n=== Sandbox Status ===")
 
-		// 获取用户主目录
-		homeDir, err := os.UserHomeDir()
+		// 通过 ELR 主进程 API 获取沙箱列表（含真实运行状态），不读本地文件
+		resp, err := http.Get("http://localhost:16888/api/sandbox/list")
 		if err != nil {
-			homeDir = "."
-		}
-
-		// 构建数据目录
-		dataDir := filepath.Join(homeDir, ".elr", "data")
-
-		// 初始化沙箱-容器映射管理器
-		elr.InitSandboxContainerManager(dataDir)
-
-		// 从 sandbox-state.json 读取沙箱数据
-		sandboxStateFile := "./sandbox-state.json"
-		var sandboxes []map[string]interface{}
-
-		if data, err := os.ReadFile(sandboxStateFile); err == nil {
-			if err := json.Unmarshal(data, &sandboxes); err == nil {
-				// 成功读取
-			}
-		}
-
-		if len(sandboxes) == 0 {
-			fmt.Println("No sandboxes found")
-		} else if sandboxID != "" {
-			// 查找指定 ID 的沙箱
-			found := false
-			for _, s := range sandboxes {
-				if id, ok := s["id"].(string); ok && id == sandboxID {
-					found = true
-					fmt.Printf("ID: %s\n", s["id"])
-					fmt.Printf("Name: %s\n", s["id"])
-					container, _ := s["container"].(string)
-					fmt.Printf("Container: %s\n", container)
-
-					// 使用运行时沙箱列表获取真实状态
-					status := elr.GetSandboxStatus(s["id"].(string))
-					fmt.Printf("Status: %s\n", status)
-
-					if createdAt, ok := s["created_at"].(string); ok {
-						fmt.Printf("Created: %s\n", createdAt)
-					}
-					break
-				}
-			}
-			if !found {
-				fmt.Printf("Sandbox with ID %s not found\n", sandboxID)
-			}
+			fmt.Printf("Error checking sandboxes: %v\n", err)
+			fmt.Println("Please make sure ELR is running.")
 		} else {
-			// 显示所有沙箱
-			fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", "ID", "Name", "Container", "Status", "Created")
-			fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", "--", "----", "---------", "------", "-------")
-			for _, s := range sandboxes {
-				id, _ := s["id"].(string)
-				container, _ := s["container"].(string)
+			defer resp.Body.Close()
 
-				// 获取沙箱状态
-				status := getSandboxRuntimeStatus(id, container)
-
-				createdAt := ""
-				if ca, ok := s["created_at"].(string); ok {
-					createdAt = ca
-					// 只显示日期部分
-					if len(createdAt) > 10 {
-						createdAt = createdAt[:10]
+			var result map[string]interface{}
+			if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+				fmt.Printf("Error decoding response: %v\n", err)
+			} else {
+				sandboxes := []map[string]interface{}{}
+				if list, ok := result["sandboxes"].([]interface{}); ok {
+					for _, s := range list {
+						if m, ok := s.(map[string]interface{}); ok {
+							sandboxes = append(sandboxes, m)
+						}
 					}
 				}
 
-				fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", id, id, container, status, createdAt)
+				if len(sandboxes) == 0 {
+					fmt.Println("No sandboxes found")
+				} else if sandboxID != "" {
+					// 查找指定 ID 的沙箱
+					found := false
+					for _, s := range sandboxes {
+						if id, ok := s["id"].(string); ok && id == sandboxID {
+							found = true
+							fmt.Printf("ID: %s\n", id)
+							fmt.Printf("Name: %s\n", id)
+							container, _ := s["container_id"].(string)
+							fmt.Printf("Container: %s\n", container)
+							status, _ := s["status"].(string)
+							fmt.Printf("Status: %s\n", status)
+							if createdAt, ok := s["created_at"].(string); ok {
+								fmt.Printf("Created: %s\n", createdAt)
+							}
+							break
+						}
+					}
+					if !found {
+						fmt.Printf("Sandbox with ID %s not found\n", sandboxID)
+					}
+				} else {
+					// 显示所有沙箱
+					fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", "ID", "Name", "Container", "Status", "Created")
+					fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", "--", "----", "---------", "------", "-------")
+					for _, s := range sandboxes {
+						id, _ := s["id"].(string)
+						container, _ := s["container_id"].(string)
+						status, _ := s["status"].(string)
+
+						createdAt := ""
+						if ca, ok := s["created_at"].(string); ok {
+							createdAt = ca
+							// 只显示日期部分
+							if len(createdAt) > 10 {
+								createdAt = createdAt[:10]
+							}
+						}
+
+						fmt.Printf("%-20s %-15s %-15s %-20s %-20s\n", id, id, container, status, createdAt)
+					}
+					fmt.Printf("\nTotal sandboxes: %d\n", len(sandboxes))
+				}
 			}
-			fmt.Printf("\nTotal sandboxes: %d\n", len(sandboxes))
 		}
 	}
 
@@ -3284,61 +3009,77 @@ func checkStatus() {
 			if err != nil {
 				fmt.Printf("Error creating model manager: %v\n", err)
 			} else {
-				sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
+				models, err := modelManager.ListModels()
 				if err != nil {
-					fmt.Printf("Error creating sandbox manager: %v\n", err)
+					fmt.Printf("Error listing models: %v\n", err)
 				} else {
-					models, err := modelManager.ListModels()
-					if err != nil {
-						fmt.Printf("Error listing models: %v\n", err)
-					} else {
-						if len(models) == 0 {
-							fmt.Println("No models found")
-						} else if modelID != "" {
-							// 查找指定 ID 的模型
-							found := false
-							for _, m := range models {
-								if m.ID == modelID {
-									found = true
-									// 检查模型在哪个沙箱中运行
-									runningIn := "Not running"
-									sandboxes := sandboxManager.ListSandboxes()
-									for _, s := range sandboxes {
-										if modelInfo, ok := s.Models[m.ID]; ok && modelInfo.Status == "running" {
-											runningIn = s.ID
-											break
+					// 通过 ELR 主进程 API 查询各容器沙箱管理器中已加载的模型（HTTP → IPC）
+					loadedModels := make(map[string]string) // modelID -> sandboxID
+					if resp, err := http.Get("http://localhost:16888/api/container/running"); err == nil {
+						var runningContainers []map[string]interface{}
+						if json.NewDecoder(resp.Body).Decode(&runningContainers) == nil {
+							for _, c := range runningContainers {
+								cid, _ := c["id"].(string)
+								if cid == "" {
+									continue
+								}
+								listResult, err := sandboxAPIRequest("/api/sandbox/list-models", map[string]interface{}{
+									"container_id": cid,
+								})
+								if err != nil {
+									continue
+								}
+								sid, _ := listResult["sandbox_id"].(string)
+								if list, ok := listResult["models"].([]interface{}); ok {
+									for _, m := range list {
+										if mid, ok := m.(string); ok {
+											loadedModels[mid] = sid
 										}
 									}
-									fmt.Printf("ID: %s\n", m.ID)
-									fmt.Printf("Name: %s\n", m.Name)
-									fmt.Printf("Type: %s\n", m.Type)
-									fmt.Printf("Version: %s\n", m.Version)
-									fmt.Printf("Path: %s\n", m.Path)
-									fmt.Printf("Running in Sandbox: %s\n", runningIn)
-									break
 								}
 							}
-							if !found {
-								fmt.Printf("Model with ID %s not found\n", modelID)
-							}
-						} else {
-							// 显示所有模型
-							fmt.Printf("%-20s %-15s %-15s %-10s %-20s %-30s\n", "ID", "Name", "Type", "Version", "Path", "Running in Sandbox")
-							fmt.Printf("%-20s %-15s %-15s %-10s %-20s %-30s\n", "--", "----", "----", "-------", "----", "------------------")
-							for _, m := range models {
+						}
+						resp.Body.Close()
+					}
+
+					if len(models) == 0 {
+						fmt.Println("No models found")
+					} else if modelID != "" {
+						// 查找指定 ID 的模型
+						found := false
+						for _, m := range models {
+							if m.ID == modelID {
+								found = true
 								// 检查模型在哪个沙箱中运行
 								runningIn := "Not running"
-								sandboxes := sandboxManager.ListSandboxes()
-								for _, s := range sandboxes {
-									if modelInfo, ok := s.Models[m.ID]; ok && modelInfo.Status == "running" {
-										runningIn = s.ID
-										break
-									}
+								if sid, ok := loadedModels[m.ID]; ok {
+									runningIn = sid
 								}
-								fmt.Printf("%-20s %-15s %-15s %-10s %-20s %-30s\n", m.ID, m.Name, m.Type, m.Version, m.Path, runningIn)
+								fmt.Printf("ID: %s\n", m.ID)
+								fmt.Printf("Name: %s\n", m.Name)
+								fmt.Printf("Type: %s\n", m.Type)
+								fmt.Printf("Version: %s\n", m.Version)
+								fmt.Printf("Path: %s\n", m.Path)
+								fmt.Printf("Running in Sandbox: %s\n", runningIn)
+								break
 							}
-							fmt.Printf("\nTotal models: %d\n", len(models))
 						}
+						if !found {
+							fmt.Printf("Model with ID %s not found\n", modelID)
+						}
+					} else {
+						// 显示所有模型
+						fmt.Printf("%-20s %-15s %-15s %-10s %-20s %-30s\n", "ID", "Name", "Type", "Version", "Path", "Running in Sandbox")
+						fmt.Printf("%-20s %-15s %-15s %-10s %-20s %-30s\n", "--", "----", "----", "-------", "----", "------------------")
+						for _, m := range models {
+							// 检查模型在哪个沙箱中运行
+							runningIn := "Not running"
+							if sid, ok := loadedModels[m.ID]; ok {
+								runningIn = sid
+							}
+							fmt.Printf("%-20s %-15s %-15s %-10s %-20s %-30s\n", m.ID, m.Name, m.Type, m.Version, m.Path, runningIn)
+						}
+						fmt.Printf("\nTotal models: %d\n", len(models))
 					}
 				}
 			}
@@ -3514,59 +3255,12 @@ func interactWithModel() {
 
 	fmt.Printf("Connecting to model %s in sandbox %s...\n", modelID, sandboxID)
 
-	// 加载模型配置
-	modelConfig, err := loadModelConfig()
-	if err != nil {
-		fmt.Printf("Error loading model config: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建模型管理器
-	modelManager, err := model.NewModelManager(modelConfig)
-	if err != nil {
-		fmt.Printf("Error creating model manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱管理器
-	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
-	if err != nil {
-		fmt.Printf("Error creating sandbox manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 检查模型是否已加载
-	if !modelManager.IsModelLoaded(modelID) {
-		// 加载模型
-		if err := modelManager.LoadModel(modelID); err != nil {
-			fmt.Printf("Error loading model: %v\n", err)
-			os.Exit(1)
-		}
-	}
-
-	// 切换到该模型
-	if err := modelManager.SwitchModel(modelID); err != nil {
-		fmt.Printf("Error switching to model: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 加载沙箱
-	sandbox, err := sandboxManager.GetSandbox(sandboxID)
-	if err != nil {
-		fmt.Printf("Error getting sandbox: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 检查模型是否在沙箱中
-	if _, ok := sandbox.Models[modelID]; !ok {
-		fmt.Printf("Error: Model %s not found in sandbox %s\n", modelID, sandboxID)
-		os.Exit(1)
-	}
-
-	// 检查模型状态
-	modelInfo := sandbox.Models[modelID]
-	if modelInfo.Status != "running" {
-		fmt.Printf("Error: Model %s is not running (status: %s)\n", modelID, modelInfo.Status)
+	// 通过 ELR 主进程 API 加载模型到沙箱（HTTP → IPC → 沙箱管理器）
+	if _, err := sandboxAPIRequest("/api/sandbox/load-model", map[string]interface{}{
+		"sandbox_id": sandboxID,
+		"model_id":   modelID,
+	}); err != nil {
+		fmt.Printf("Error loading model into sandbox: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -3591,23 +3285,8 @@ func interactWithModel() {
 			continue
 		}
 
-		// 获取活动模型
-		activeModel := modelManager.GetActiveModel()
-		if activeModel == nil {
-			// 重新切换到该模型
-			if err := modelManager.SwitchModel(modelID); err != nil {
-				fmt.Printf("Error switching to model: %v\n", err)
-				continue
-			}
-			activeModel = modelManager.GetActiveModel()
-			if activeModel == nil {
-				fmt.Println("Error: No active model found")
-				continue
-			}
-		}
-
-		// 运行模型
-		output, err := activeModel.Adapter.Run(input)
+		// 运行模型（HTTP → IPC）
+		output, err := runModelViaAPI(sandboxID, modelID, input)
 		if err != nil {
 			fmt.Printf("Error running model: %v\n", err)
 			continue
@@ -3664,95 +3343,83 @@ func stopModel() {
 
 	fmt.Printf("Checking model %s status...\n", modelID)
 
-	// 加载模型配置
-	modelConfig, err := loadModelConfig()
-	if err != nil {
-		fmt.Printf("Error loading model config: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建模型管理器
-	modelManager, err := model.NewModelManager(modelConfig)
-	if err != nil {
-		fmt.Printf("Error creating model manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 创建沙箱管理器
-	sandboxManager, err := sandbox.NewSandboxManager(modelConfig, modelManager)
-	if err != nil {
-		fmt.Printf("Error creating sandbox manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	// 检查模型是否在任何沙箱中运行
-	sandboxes := sandboxManager.ListSandboxes()
-	modelRunning := false
-	runningSandboxes := []string{}
-
-	for _, s := range sandboxes {
-		if modelInfo, ok := s.Models[modelID]; ok && modelInfo.Status == "running" {
-			modelRunning = true
-			runningSandboxes = append(runningSandboxes, s.ID)
+	// 通过 ELR 主进程 API 停止模型（HTTP → IPC），不在 CLI 进程加载模型
+	if sandboxID != "" {
+		fmt.Printf("Stopping model %s in sandbox %s...\n", modelID, sandboxID)
+		if _, err := sandboxAPIRequest("/api/sandbox/unload-model", map[string]interface{}{
+			"sandbox_id": sandboxID,
+			"model_id":   modelID,
+		}); err != nil {
+			fmt.Printf("Error stopping model: %v\n", err)
+			os.Exit(1)
 		}
-	}
-
-	if !modelRunning {
-		fmt.Printf("Model %s is not running in any sandbox\n", modelID)
+		fmt.Printf("Model %s stopped successfully in sandbox %s!\n", modelID, sandboxID)
 		return
 	}
 
-	// 如果指定了沙箱ID
-	if sandboxID != "" {
-		// 检查模型是否在指定沙箱中运行
-		sandbox, err := sandboxManager.GetSandbox(sandboxID)
-		if err != nil {
-			fmt.Printf("Error getting sandbox: %v\n", err)
-			os.Exit(1)
-		}
-
-		if modelInfo, ok := sandbox.Models[modelID]; !ok || modelInfo.Status != "running" {
-			fmt.Printf("Model %s is not running in sandbox %s\n", modelID, sandboxID)
-			return
-		}
-
-		fmt.Printf("Stopping model %s in sandbox %s...\n", modelID, sandboxID)
-
-		// 停止模型（修改状态为stopped）
-		sandbox.Models[modelID].Status = "stopped"
-
-		// 保存沙箱信息
-		// 由于saveSandboxes是包私有方法，我们需要通过其他方式保存
-		// 这里我们通过停止沙箱然后重新加载来模拟保存
-		fmt.Printf("Model %s stopped successfully in sandbox %s!\n", modelID, sandboxID)
-	} else {
-		// 停止所有沙箱中的模型
-		fmt.Printf("Stopping model %s in all sandboxes...\n", modelID)
-
-		for _, s := range runningSandboxes {
-			fmt.Printf("Stopping model %s in sandbox %s...\n", modelID, s)
-
-			// 获取沙箱
-			sandbox, err := sandboxManager.GetSandbox(s)
-			if err != nil {
-				fmt.Printf("Error getting sandbox: %v\n", s, err)
-				continue
-			}
-
-			// 停止模型（修改状态为stopped）
-			sandbox.Models[modelID].Status = "stopped"
-
-			fmt.Printf("Model %s stopped successfully in sandbox %s!\n", modelID, s)
-		}
-
-		// 从模型管理器中停止模型（如果它是活动模型）
-		activeModel := modelManager.GetActiveModel()
-		if activeModel != nil && activeModel.Model.ID == modelID {
-			// 这里可以添加逻辑来停止模型的活动状态
-		}
-
-		fmt.Printf("Model %s stopped successfully in all sandboxes!\n", modelID)
+	// 未指定沙箱：遍历运行中的容器，查找已加载该模型的沙箱管理器并停止
+	resp, err := http.Get("http://localhost:16888/api/container/running")
+	if err != nil {
+		fmt.Printf("Error checking running containers: %v\n", err)
+		fmt.Println("Please make sure ELR is running.")
+		os.Exit(1)
 	}
+	defer resp.Body.Close()
+
+	var runningContainers []map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&runningContainers); err != nil {
+		fmt.Printf("Error decoding response: %v\n", err)
+		os.Exit(1)
+	}
+
+	stoppedCount := 0
+	for _, c := range runningContainers {
+		containerID, _ := c["id"].(string)
+		if containerID == "" {
+			continue
+		}
+
+		// 查询该容器沙箱管理器中已加载的模型
+		listResult, err := sandboxAPIRequest("/api/sandbox/list-models", map[string]interface{}{
+			"container_id": containerID,
+		})
+		if err != nil {
+			// 沙箱管理器不可用时跳过（该容器中没有已加载模型）
+			continue
+		}
+
+		loaded := false
+		if models, ok := listResult["models"].([]interface{}); ok {
+			for _, m := range models {
+				if id, ok := m.(string); ok && id == modelID {
+					loaded = true
+					break
+				}
+			}
+		}
+		if !loaded {
+			continue
+		}
+
+		sid, _ := listResult["sandbox_id"].(string)
+		fmt.Printf("Stopping model %s in sandbox %s (container %s)...\n", modelID, sid, containerID)
+		if _, err := sandboxAPIRequest("/api/sandbox/unload-model", map[string]interface{}{
+			"container_id": containerID,
+			"sandbox_id":   sid,
+			"model_id":     modelID,
+		}); err != nil {
+			fmt.Printf("Error stopping model in sandbox %s: %v\n", sid, err)
+			continue
+		}
+		fmt.Printf("Model %s stopped successfully in sandbox %s!\n", modelID, sid)
+		stoppedCount++
+	}
+
+	if stoppedCount == 0 {
+		fmt.Printf("Model %s is not running in any sandbox\n", modelID)
+		return
+	}
+	fmt.Printf("Model %s stopped successfully in %d sandbox(es)!\n", modelID, stoppedCount)
 }
 
 // API 服务命令处理函数

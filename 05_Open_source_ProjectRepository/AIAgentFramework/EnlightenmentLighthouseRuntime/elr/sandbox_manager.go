@@ -4,11 +4,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
 
 	"elr.local/ipc"
+
+	mmconfig "micro_model/config"
+	mmodel "micro_model/model"
 )
 
 // SandboxState 沙箱状态
@@ -38,9 +42,12 @@ type SandboxManager struct {
 	mutex        sync.Mutex
 
 	// 本地状态
-	loadedModels  map[string]bool
+	loadedModels  map[string]*mmodel.ModelAdapter
 	sandboxes     map[string]*SandboxState
 	projects      map[string]*ProjectState
+
+	// 模型管理器（懒加载）
+	modelManager *mmodel.ModelManager
 }
 
 // NewSandboxManager 创建新的沙箱管理器
@@ -49,7 +56,7 @@ func NewSandboxManager(containerID, containerDir string) *SandboxManager {
 		containerID:   containerID,
 		containerDir:  containerDir,
 		stopChan:      make(chan struct{}),
-		loadedModels:  make(map[string]bool),
+		loadedModels:  make(map[string]*mmodel.ModelAdapter),
 		sandboxes:     make(map[string]*SandboxState),
 		projects:      make(map[string]*ProjectState),
 	}
@@ -254,10 +261,14 @@ func (sm *SandboxManager) handleModelLoad(req *ipc.IPCRequest) *ipc.IPCResponse 
 
 	modelPath, _ := req.Data["model_path"].(string)
 
-	sm.mutex.Lock()
-	defer sm.mutex.Unlock()
+	adapter, err := sm.loadModelAdapter(modelID, modelPath)
+	if err != nil {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("failed to load model %s: %v", modelID, err))
+	}
 
-	sm.loadedModels[modelID] = true
+	sm.mutex.Lock()
+	sm.loadedModels[modelID] = adapter
+	sm.mutex.Unlock()
 
 	fmt.Printf("[SandboxManager] Model %s loaded in container %s (path: %s)\n", modelID, sm.containerID, modelPath)
 	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
@@ -275,17 +286,18 @@ func (sm *SandboxManager) handleModelPredict(req *ipc.IPCRequest) *ipc.IPCRespon
 	input, _ := req.Data["input"].(string)
 
 	sm.mutex.Lock()
-	_, loaded := sm.loadedModels[modelID]
+	adapter, loaded := sm.loadedModels[modelID]
 	sm.mutex.Unlock()
 
-	if !loaded {
+	if !loaded || adapter == nil {
 		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("model %s is not loaded", modelID))
 	}
 
-	// 这里应该调用真正的模型进行预测
-	// 目前返回占位响应，后续接入 micro_model 系统
-	output := fmt.Sprintf("[SandboxManager] Predicted: %q from model %s in sandbox %s",
-		input, modelID, req.SandboxID)
+	// 调用 micro_model 真实推理（适配器内部执行模型 predict）
+	output, err := adapter.Run(input)
+	if err != nil {
+		return ipc.NewErrorResponse(req.RequestID, fmt.Sprintf("model %s predict failed: %v", modelID, err))
+	}
 
 	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
 		"model_id": modelID,
@@ -301,9 +313,14 @@ func (sm *SandboxManager) handleModelStop(req *ipc.IPCRequest) *ipc.IPCResponse 
 	}
 
 	sm.mutex.Lock()
-	defer sm.mutex.Unlock()
-
 	delete(sm.loadedModels, modelID)
+	mm := sm.modelManager
+	sm.mutex.Unlock()
+
+	if mm != nil {
+		// 尽力卸载，模型未加载时忽略错误
+		_ = mm.UnloadModel(modelID)
+	}
 
 	fmt.Printf("[SandboxManager] Model %s stopped in container %s\n", modelID, sm.containerID)
 	return ipc.NewSuccessResponse(req.RequestID, map[string]interface{}{
@@ -316,7 +333,7 @@ func (sm *SandboxManager) handleModelList(req *ipc.IPCRequest) *ipc.IPCResponse 
 	sm.mutex.Lock()
 	defer sm.mutex.Unlock()
 
-	var models []string
+	models := make([]string, 0, len(sm.loadedModels))
 	for id := range sm.loadedModels {
 		models = append(models, id)
 	}
@@ -325,6 +342,73 @@ func (sm *SandboxManager) handleModelList(req *ipc.IPCRequest) *ipc.IPCResponse 
 		"models": models,
 		"count":  len(models),
 	})
+}
+
+// getModelManager 懒加载 micro_model 模型管理器
+func (sm *SandboxManager) getModelManager() (*mmodel.ModelManager, error) {
+	sm.mutex.Lock()
+	if sm.modelManager != nil {
+		mm := sm.modelManager
+		sm.mutex.Unlock()
+		return mm, nil
+	}
+	sm.mutex.Unlock()
+
+	cfg, err := mmconfig.LoadConfig()
+	if err != nil {
+		cfg = &mmconfig.Config{}
+		cfg.Model.ModelDir = filepath.Join(sm.containerDir, "models")
+	}
+
+	mm, err := mmodel.NewModelManager(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	sm.mutex.Lock()
+	if sm.modelManager == nil {
+		sm.modelManager = mm
+	} else {
+		mm = sm.modelManager
+	}
+	sm.mutex.Unlock()
+	return mm, nil
+}
+
+// loadModelAdapter 加载模型适配器：优先使用显式模型路径，否则通过 micro_model 模型管理器加载
+func (sm *SandboxManager) loadModelAdapter(modelID, modelPath string) (*mmodel.ModelAdapter, error) {
+	if modelPath != "" {
+		info, err := os.Stat(modelPath)
+		if err != nil {
+			return nil, fmt.Errorf("model path %s is not accessible: %v", modelPath, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("model path %s is not a directory", modelPath)
+		}
+
+		properties, err := mmodel.LoadModelProperties(modelPath)
+		if err != nil {
+			// 允许缺少属性文件，使用默认属性
+			properties = &mmodel.ModelProperties{ModelName: modelID}
+		}
+
+		return mmodel.NewModelAdapter(properties, &mmodel.Model{
+			ID:   modelID,
+			Name: modelID,
+			Path: modelPath,
+		}), nil
+	}
+
+	mm, err := sm.getModelManager()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := mm.LoadModel(modelID); err != nil {
+		return nil, err
+	}
+
+	return mm.GetModelAdapter(modelID)
 }
 
 // --- 项目操作处理器 ---

@@ -12,9 +12,7 @@ import (
 	"time"
 	"runtime"
 
-	"micro_model/config"
-	"micro_model/model"
-	"micro_model/sandbox"
+	"github.com/google/uuid"
 )
 
 // NetworkManager 网络管理器
@@ -64,6 +62,10 @@ func (n *NetworkManager) Start() error {
 	handler.HandleFunc("/api/sandbox/start", n.securityMiddleware(n.startSandbox))
 	handler.HandleFunc("/api/sandbox/stop", n.securityMiddleware(n.stopSandbox))
 	handler.HandleFunc("/api/sandbox/delete", n.securityMiddleware(n.deleteSandbox))
+	handler.HandleFunc("/api/sandbox/load-model", n.securityMiddleware(n.loadModelInSandbox))
+	handler.HandleFunc("/api/sandbox/unload-model", n.securityMiddleware(n.unloadModelInSandbox))
+	handler.HandleFunc("/api/sandbox/run-model", n.securityMiddleware(n.runModelInSandbox))
+	handler.HandleFunc("/api/sandbox/list-models", n.securityMiddleware(n.listModelsInSandbox))
 	// 令牌管理路由
 	handler.HandleFunc("/api/token/create", n.securityMiddleware(n.createToken))
 	handler.HandleFunc("/api/token/validate", n.securityMiddleware(n.validateToken))
@@ -527,109 +529,450 @@ func (n *NetworkManager) exitRuntime(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"message": "ELR runtime exiting..."})
 }
 
-// runModel 运行模型
+// runModel 运行模型（通过容器的沙箱管理器 IPC 链路执行）
 func (n *NetworkManager) runModel(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	var req struct {
 		ContainerID string `json:"container_id"`
+		SandboxID   string `json:"sandbox_id"`
 		ModelID     string `json:"model_id"`
+		ModelPath   string `json:"model_path"`
 		Input       string `json:"input"`
 	}
-	
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
 		return
 	}
-	
+
 	if req.ContainerID == "" || req.ModelID == "" || req.Input == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Container ID, model ID, and input are required"})
 		return
 	}
-	
-	// 检查容器是否存在
-	container, err := n.runtime.GetContainer(req.ContainerID)
-	if err != nil {
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"error": "Container not found"})
-		return
-	}
-	
-	// 检查容器状态
-	if container.Status != ContainerStatusRunning {
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "Container is not running"})
-		return
-	}
-	
-	// 加载配置并创建沙箱运行时
-	fullConfig := &config.Config{
-		Model: config.ModelConfig{
-			ModelDir: "./micro_model/model/models",
-		},
-		Sandbox: config.SandboxConfig{},
-	}
-	
-	modelManager, err := model.NewModelManager(fullConfig)
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "Failed to create model manager"})
-		return
-	}
-	
-	sandboxManager, err := sandbox.NewSandboxManager(fullConfig, modelManager)
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "Failed to create sandbox manager"})
-		return
-	}
-	
-	// 确保沙箱存在
-	sandboxID := req.ContainerID
-	_, err = sandboxManager.GetSandbox(sandboxID)
-	if err != nil {
-		// 沙箱不存在，创建一个
-		_, err = sandboxManager.CreateSandbox(req.ContainerID)
-		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to create sandbox"})
-			return
-		}
-		
-		// 启动沙箱
-		if err := sandboxManager.StartSandbox(sandboxID); err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to start sandbox"})
-			return
-		}
-		
-		// 加载模型
-		if err := sandboxManager.LoadModel(sandboxID, req.ModelID); err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to load model"})
-			return
-		}
-	}
-	
-	// 运行模型
-	output, err := sandboxManager.RunModel(sandboxID, req.ModelID, req.Input)
+
+	output, err := n.runModelViaIPC(req.ContainerID, req.SandboxID, req.ModelID, req.ModelPath, req.Input)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"output": output,
+		"output":    output,
 		"timestamp": time.Now().Unix(),
 	})
+}
+
+// runModelInSandbox 在沙箱中运行模型（按 sandbox_id 解析所属容器后走 IPC）
+func (n *NetworkManager) runModelInSandbox(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		ContainerID string `json:"container_id"`
+		SandboxID   string `json:"sandbox_id"`
+		ModelID     string `json:"model_id"`
+		ModelPath   string `json:"model_path"`
+		Input       string `json:"input"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
+		return
+	}
+
+	if req.ModelID == "" || req.Input == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "model_id and input are required"})
+		return
+	}
+
+	containerID := req.ContainerID
+	if containerID == "" {
+		if req.SandboxID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "sandbox_id or container_id is required"})
+			return
+		}
+		resolved, err := n.resolveContainerForSandbox(req.SandboxID)
+		if err != nil {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		containerID = resolved
+	}
+
+	output, err := n.runModelViaIPC(containerID, req.SandboxID, req.ModelID, req.ModelPath, req.Input)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"output":       output,
+		"container_id": containerID,
+		"timestamp":    time.Now().Unix(),
+	})
+}
+
+// loadModelInSandbox 将模型加载到沙箱（走 IPC）
+func (n *NetworkManager) loadModelInSandbox(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		ContainerID string `json:"container_id"`
+		SandboxID   string `json:"sandbox_id"`
+		ModelID     string `json:"model_id"`
+		ModelPath   string `json:"model_path"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
+		return
+	}
+
+	if req.ModelID == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "model_id is required"})
+		return
+	}
+
+	containerID := req.ContainerID
+	if containerID == "" {
+		resolved, err := n.resolveContainerForSandbox(req.SandboxID)
+		if err != nil {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		containerID = resolved
+	}
+
+	client, err := n.connectSandboxManager(containerID)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	sandboxID := req.SandboxID
+	if sandboxID == "" {
+		sandboxID = "admin-" + containerID
+	}
+	if err := n.ensureSandbox(client, sandboxID, containerID); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	if err := client.LoadModel(req.ModelID, req.ModelPath, sandboxID); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("failed to load model: %v", err)})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":      true,
+		"model_id":     req.ModelID,
+		"sandbox_id":   sandboxID,
+		"container_id": containerID,
+	})
+}
+
+// unloadModelInSandbox 从沙箱卸载模型（走 IPC）
+func (n *NetworkManager) unloadModelInSandbox(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		ContainerID string `json:"container_id"`
+		SandboxID   string `json:"sandbox_id"`
+		ModelID     string `json:"model_id"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
+		return
+	}
+
+	if req.ModelID == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "model_id is required"})
+		return
+	}
+
+	containerID := req.ContainerID
+	if containerID == "" {
+		resolved, err := n.resolveContainerForSandbox(req.SandboxID)
+		if err != nil {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		containerID = resolved
+	}
+
+	client, err := n.connectSandboxManager(containerID)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	sandboxID := req.SandboxID
+	if sandboxID == "" {
+		sandboxID = "admin-" + containerID
+	}
+
+	if err := client.StopModel(req.ModelID, sandboxID); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("failed to unload model: %v", err)})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":      true,
+		"model_id":     req.ModelID,
+		"sandbox_id":   sandboxID,
+		"container_id": containerID,
+	})
+}
+
+// sandboxDataDir 返回运行时数据目录（用于 IPC 管道名与沙箱持久化）
+func (n *NetworkManager) sandboxDataDir() string {
+	if n.runtime != nil && n.runtime.Config != nil && n.runtime.Config.DataDir != "" {
+		return n.runtime.Config.DataDir
+	}
+	return "./data"
+}
+
+// listModelsInSandbox 列出沙箱管理器中已加载的模型（HTTP → IPC）
+func (n *NetworkManager) listModelsInSandbox(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		ContainerID string `json:"container_id"`
+		SandboxID   string `json:"sandbox_id"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
+		return
+	}
+
+	containerID := req.ContainerID
+	if containerID == "" {
+		if req.SandboxID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "sandbox_id or container_id is required"})
+			return
+		}
+		resolved, err := n.resolveContainerForSandbox(req.SandboxID)
+		if err != nil {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		containerID = resolved
+	}
+
+	client, err := n.connectSandboxManager(containerID)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	sandboxID := req.SandboxID
+	if sandboxID == "" {
+		sandboxID = "admin-" + containerID
+	}
+
+	models, err := client.ListModels(sandboxID)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("failed to list models: %v", err)})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":      true,
+		"sandbox_id":   sandboxID,
+		"container_id": containerID,
+		"models":       models,
+	})
+}
+
+// connectSandboxManager 连接指定容器的沙箱管理器 IPC 服务
+func (n *NetworkManager) connectSandboxManager(containerID string) (*SandboxManagerClient, error) {
+	dataDir := n.sandboxDataDir()
+
+	client := GetSandboxManagerClient(containerID, dataDir)
+	if err := client.Connect(3 * time.Second); err != nil {
+		return nil, fmt.Errorf("sandbox manager for container %s is not available: %v", containerID, err)
+	}
+	return client, nil
+}
+
+// resolveContainerForSandbox 解析沙箱所属容器（DB 映射 → 旧版 JSON 映射 → 沙箱状态文件 → 运行时列表）
+func (n *NetworkManager) resolveContainerForSandbox(sandboxID string) (string, error) {
+	dataDir := n.sandboxDataDir()
+
+	if err := InitSandboxStore(dataDir); err == nil {
+		if store := GetSandboxStore(); store != nil {
+			if id, err := store.GetContainerIDBySandbox(sandboxID); err == nil && id != "" {
+				return id, nil
+			}
+		}
+	}
+
+	// 兼容旧版 sandbox_container_mappings.json
+	InitSandboxContainerManager(dataDir)
+	if scm := GetSandboxContainerManager(); scm != nil {
+		if id, err := scm.GetContainerBySandbox(sandboxID); err == nil && id != "" {
+			return id, nil
+		}
+	}
+
+	if id, err := findContainerFromSandboxState(sandboxID, dataDir); err == nil && id != "" {
+		return id, nil
+	}
+
+	if rs, ok := GetRuntimeSandboxList().GetSandbox(sandboxID); ok {
+		return rs.ContainerID, nil
+	}
+
+	return "", fmt.Errorf("sandbox %s not found", sandboxID)
+}
+
+// ensureSandbox 确保沙箱存在并处于运行状态
+func (n *NetworkManager) ensureSandbox(client *SandboxManagerClient, sandboxID, containerID string) error {
+	if err := client.CreateSandbox(sandboxID, sandboxID); err != nil {
+		// 已存在视为成功
+		if !strings.Contains(err.Error(), "already exists") {
+			return fmt.Errorf("failed to create sandbox %s: %v", sandboxID, err)
+		}
+	}
+
+	if err := client.StartSandbox(sandboxID); err != nil {
+		return fmt.Errorf("failed to start sandbox %s: %v", sandboxID, err)
+	}
+
+	// 同步运行时沙箱列表与持久化状态（尽力而为）
+	rsl := GetRuntimeSandboxList()
+	if !rsl.IsSandboxRunning(sandboxID) {
+		_ = rsl.AddSandbox(sandboxID, containerID)
+	}
+	if err := InitSandboxStore(n.sandboxDataDir()); err == nil {
+		if store := GetSandboxStore(); store != nil {
+			_ = store.UpdateSandboxStatus(sandboxID, "running")
+		}
+	}
+
+	return nil
+}
+
+// runModelViaIPC 通过 IPC 在容器沙箱中加载并执行模型
+func (n *NetworkManager) runModelViaIPC(containerID, sandboxID, modelID, modelPath, input string) (string, error) {
+	resolvedID, err := n.resolveRunningContainer(containerID)
+	if err != nil {
+		return "", err
+	}
+	containerID = resolvedID
+
+	client, err := n.connectSandboxManager(containerID)
+	if err != nil {
+		return "", err
+	}
+
+	if sandboxID == "" {
+		sandboxID = "admin-" + containerID
+	}
+
+	if err := n.ensureSandbox(client, sandboxID, containerID); err != nil {
+		return "", err
+	}
+
+	if err := client.LoadModel(modelID, modelPath, sandboxID); err != nil {
+		return "", fmt.Errorf("failed to load model %s: %v", modelID, err)
+	}
+
+	output, err := client.Predict(modelID, input, sandboxID)
+	if err != nil {
+		return "", fmt.Errorf("model predict failed: %v", err)
+	}
+
+	return output, nil
+}
+
+// resolveRunningContainer 校验容器存在且运行中，返回容器 ID
+func (n *NetworkManager) resolveRunningContainer(containerIDOrName string) (string, error) {
+	// 先按 ID 查找
+	if container, err := n.runtime.GetContainer(containerIDOrName); err == nil && container != nil {
+		if container.Status != ContainerStatusRunning {
+			return "", fmt.Errorf("container %s is not running", containerIDOrName)
+		}
+		return container.ID, nil
+	}
+
+	// 再按名称在运行时容器列表中查找
+	for _, container := range n.runtime.ListContainers() {
+		if container.Name != containerIDOrName {
+			continue
+		}
+		if container.Status != ContainerStatusRunning {
+			return "", fmt.Errorf("container %s is not running", container.Name)
+		}
+		return container.ID, nil
+	}
+
+	// 最后按名称扫描容器元数据文件（兼容旧数据）
+	containerID := FindContainerIDByName(containerIDOrName)
+	if containerID == "" {
+		return "", fmt.Errorf("container %s not found", containerIDOrName)
+	}
+
+	container, err := n.runtime.GetContainer(containerID)
+	if err != nil || container == nil {
+		return "", fmt.Errorf("container %s not found", containerIDOrName)
+	}
+	if container.Status != ContainerStatusRunning {
+		return "", fmt.Errorf("container %s is not running", containerID)
+	}
+
+	return container.ID, nil
 }
 
 // listModels 列出所有模型
@@ -1147,21 +1490,15 @@ func (n *NetworkManager) listSandboxes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 获取用户主目录
-	homeDir, _ := os.UserHomeDir()
-	if homeDir == "" {
-		homeDir = "."
-	}
-
-	// 构建数据目录
-	dataDir := filepath.Join(homeDir, ".elr", "data")
+	// 使用运行时数据目录（与沙箱存储保持一致）
+	dataDir := n.sandboxDataDir()
 
 	// 初始化沙箱-容器映射管理器
 	InitSandboxContainerManager(dataDir)
 
 	// 加载沙箱列表
 	sandboxDir := filepath.Join(dataDir, "sandboxes")
-	var sandboxes []map[string]interface{}
+	sandboxes := make([]map[string]interface{}, 0)
 
 	if entries, err := os.ReadDir(sandboxDir); err == nil {
 		for _, entry := range entries {
@@ -1241,8 +1578,8 @@ func (n *NetworkManager) listSandboxesByContainer(w http.ResponseWriter, r *http
 		return
 	}
 
-	// 使用运行时配置的数据目录
-	dataDir := n.runtime.Config.DataDir
+	// 使用运行时数据目录
+	dataDir := n.sandboxDataDir()
 
 	// 初始化沙箱存储
 	store := GetSandboxStore()
@@ -1303,8 +1640,8 @@ func (n *NetworkManager) listRunningSandboxesByContainer(w http.ResponseWriter, 
 		return
 	}
 
-	// 使用运行时配置的数据目录
-	dataDir := n.runtime.Config.DataDir
+	// 使用运行时数据目录
+	dataDir := n.sandboxDataDir()
 
 	// 初始化沙箱存储
 	store := GetSandboxStore()
@@ -1383,12 +1720,55 @@ func (n *NetworkManager) createSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TODO: 实现创建沙箱的功能
+	// 校验容器运行状态
+	resolvedID, err := n.resolveRunningContainer(containerID)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success":      false,
+			"error":        fmt.Sprintf("container %s is not running: %v", containerID, err),
+			"container_id": containerID,
+		})
+		return
+	}
+	containerID = resolvedID
+
+	// 连接容器的沙箱管理器（IPC）
+	client, err := n.connectSandboxManager(containerID)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success":      false,
+			"error":        err.Error(),
+			"container_id": containerID,
+		})
+		return
+	}
+
+	sandboxID := "sandbox-" + uuid.New().String()
+	if err := n.ensureSandbox(client, sandboxID, containerID); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": false,
+			"error":   err.Error(),
+		})
+		return
+	}
+
+	// 持久化沙箱与容器映射
+	if err := InitSandboxStore(n.sandboxDataDir()); err == nil {
+		if store := GetSandboxStore(); store != nil {
+			_ = store.CreateSandbox(sandboxID, sandboxID, containerID, "running")
+			_ = store.CreateSandboxContainerMapping(sandboxID, containerID)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"message": "Create sandbox API not implemented yet",
+		"success":      true,
+		"message":      "Sandbox created successfully",
+		"sandbox_id":   sandboxID,
 		"container_id": containerID,
 	})
 }
@@ -1415,83 +1795,53 @@ func (n *NetworkManager) startSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 获取用户主目录
-	homeDir, _ := os.UserHomeDir()
-	if homeDir == "" {
-		homeDir = "."
-	}
-
-	// 构建数据目录
-	dataDir := filepath.Join(homeDir, ".elr", "data")
-
-	// 初始化沙箱-容器映射管理器
-	InitSandboxContainerManager(dataDir)
-
-	// 获取沙箱所属的容器ID
-	scm := GetSandboxContainerManager()
-	containerID, err := scm.GetContainerBySandbox(sandboxID)
+	// 解析沙箱所属容器
+	containerID, err := n.resolveContainerForSandbox(sandboxID)
 	if err != nil {
-		// 兼容旧方案：从 sandbox-state.json 读取容器信息
-		containerID, err = findContainerFromSandboxState(sandboxID, dataDir)
-		if err != nil {
-			w.WriteHeader(http.StatusNotFound)
-			json.NewEncoder(w).Encode(map[string]string{"error": "Sandbox not found"})
-			return
-		}
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
 	}
 
-	// 检查容器是否在运行
-	runtimeContainerList := GetRuntimeContainerList()
-	isContainerRunning := false
-	
-	// 先直接检查容器ID是否在运行
-	for _, rc := range runtimeContainerList.ListContainers() {
-		if rc.ID == containerID {
-			isContainerRunning = true
-			break
-		}
-	}
-	
-	// 如果没找到，尝试通过容器名称查找
-	if !isContainerRunning {
-		if foundContainerID := FindContainerIDByName(containerID); foundContainerID != "" {
-			for _, rc := range runtimeContainerList.ListContainers() {
-				if rc.ID == foundContainerID {
-					isContainerRunning = true
-					break
-				}
-			}
-		}
-	}
-
-	if !isContainerRunning {
+	// 校验容器运行状态并连接沙箱管理器
+	resolvedID, err := n.resolveRunningContainer(containerID)
+	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"success": false,
-			"error": "Container is not running. Please start the container first before starting the sandbox.",
+			"success":      false,
+			"error":        "Container is not running. Please start the container first before starting the sandbox.",
+			"container_id": containerID,
+		})
+		return
+	}
+	containerID = resolvedID
+
+	client, err := n.connectSandboxManager(containerID)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success":      false,
+			"error":        err.Error(),
 			"container_id": containerID,
 		})
 		return
 	}
 
-	// 将沙箱添加到运行时沙箱列表
-	runtimeSandboxList := GetRuntimeSandboxList()
-	if err := runtimeSandboxList.AddSandbox(sandboxID, containerID); err != nil {
+	if err := n.ensureSandbox(client, sandboxID, containerID); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"success": false,
-			"error": fmt.Sprintf("Failed to add sandbox to runtime list: %v", err),
+			"error":   err.Error(),
 		})
 		return
 	}
 
-	// 返回成功响应
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"message": "Sandbox started successfully",
-		"sandbox_id": sandboxID,
+		"success":      true,
+		"message":      "Sandbox started successfully",
+		"sandbox_id":   sandboxID,
 		"container_id": containerID,
 	})
 }
@@ -1518,13 +1868,37 @@ func (n *NetworkManager) stopSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TODO: 实现停止沙箱的功能
+	// 解析沙箱所属容器
+	containerID, err := n.resolveContainerForSandbox(sandboxID)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	// 容器未运行或沙箱管理器已退出时，沙箱视同已停止，仅清理本地状态
+	if client, err := n.connectSandboxManager(containerID); err != nil {
+		fmt.Printf("[Sandbox] sandbox manager unavailable for container %s: %v\n", containerID, err)
+	} else if err := client.StopSandbox(sandboxID); err != nil && !strings.Contains(err.Error(), "not found") {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	_ = GetRuntimeSandboxList().RemoveSandbox(sandboxID)
+	if err := InitSandboxStore(n.sandboxDataDir()); err == nil {
+		if store := GetSandboxStore(); store != nil {
+			_ = store.UpdateSandboxStatus(sandboxID, "stopped")
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"message": "Stop sandbox API not implemented yet",
-		"sandbox_id": sandboxID,
+		"success":      true,
+		"message":      "Sandbox stopped successfully",
+		"sandbox_id":   sandboxID,
+		"container_id": containerID,
 	})
 }
 
@@ -1550,13 +1924,36 @@ func (n *NetworkManager) deleteSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TODO: 实现删除沙箱的功能
+	containerID, err := n.resolveContainerForSandbox(sandboxID)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	// 沙箱管理器不可用时仍继续清理持久化记录
+	if client, err := n.connectSandboxManager(containerID); err != nil {
+		fmt.Printf("[Sandbox] sandbox manager unavailable for container %s: %v\n", containerID, err)
+	} else if err := client.DeleteSandbox(sandboxID); err != nil && !strings.Contains(err.Error(), "not found") {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	_ = GetRuntimeSandboxList().RemoveSandbox(sandboxID)
+	if err := InitSandboxStore(n.sandboxDataDir()); err == nil {
+		if store := GetSandboxStore(); store != nil {
+			_ = store.DeleteSandbox(sandboxID)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"message": "Delete sandbox API not implemented yet",
-		"sandbox_id": sandboxID,
+		"success":      true,
+		"message":      "Sandbox deleted successfully",
+		"sandbox_id":   sandboxID,
+		"container_id": containerID,
 	})
 }
 
