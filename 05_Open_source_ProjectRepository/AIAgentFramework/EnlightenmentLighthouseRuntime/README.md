@@ -2,9 +2,11 @@
 
 [![GitHub](https://img.shields.io/github/stars/Wade1981/Meta-CreationPower?style=social)](https://github.com/Wade1981/Meta-CreationPower)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v1.1-green.svg)](https://github.com/Wade1981/Meta-CreationPower)
+[![Version](https://img.shields.io/badge/version-v1.3-green.svg)](https://github.com/Wade1981/Meta-CreationPower)
 
 Enlightenment Lighthouse Runtime (ELR) 是启蒙灯塔起源团队开发的轻量级、跨平台容器运行环境，专为碳硅协同场景设计。它不依赖Docker，而是使用系统原生的隔离机制，提供了一个统一的、可扩展的平台，支持主流编程语言。
+
+**v1.3 更新**：跨平台沙箱安全基座（P0–P3）落地——能力探测与隔离分级、CAC 舱门五态状态机、出网门控与规则策略、快照/派生/回滚、事件级熔断。详见 [20261228_ELR_CrossPlatform_Sandbox_Development_Plan.md](docs/20261228_ELR_CrossPlatform_Sandbox_Development_Plan.md) 与 [20261229_ELR_CubeSandbox_Adoption_Implementation_Plan.md](docs/20261229_ELR_CubeSandbox_Adoption_Implementation_Plan.md)
 
 **v1.1 更新**：IPC 跨进程通信框架 + SQLite 数据库集成。详见 [20260908_ELR_IPC_DB_Integration_Progress.md](docs/20260908_ELR_IPC_DB_Integration_Progress.md)
 
@@ -39,6 +41,13 @@ Enlightenment Lighthouse Runtime (ELR) 是启蒙灯塔起源团队开发的轻�
   - macOS：sandbox和spctl
 - **权限管理**：细粒度的权限控制
 - **网络隔离**：容器间网络隔离
+
+### 沙箱安全基座（v1.3）
+- **能力诚实披露**：`elr sandbox capability` 分别声明当前生效隔离等级（L1 文件系统 / L2 进程 / L3 命名空间 / L4 硬件）与硬件可达等级，降级项在 Notes 中显式标注，不把降级能力标为完整能力
+- **CAC 舱门五态状态机**：`OPEN → CLOSED → CONFIRM → ROOT_LOCK → INCUBATION` 等迁移，策略下发失败一律 fail-closed（状态不迁移），每次迁移与策略版本落盘审计
+- **出网门控**：规则集先到先得判定（scheme/host/SNI/port/method/path），凭证注入三重复核（scheme+host+port），每容器独立本地代理 + 平台层强制双保险
+- **快照与回滚**：`full`（可原地回滚）/ `fs-only`（仅可派生冷启动）双模式；Linux FICLONE、macOS clonefile、Windows 目录级降级；TTL 过期、派生引用回收、SHA-256 指纹审计
+- **事件级熔断**：高危出网尝试 / 窗口内拒绝次数 / 资源阈值 / 审计链异常 → 冻结 → 证据快照 → 回滚到 S₀；冻结失败即终止（fail-closed），无法回滚时保持冻结并标 `degraded`
 
 ### IPC 跨进程通信（v1.1）
 - **跨平台管道抽象**：Windows 命名管道 / Unix Domain Socket
@@ -121,6 +130,9 @@ EnlightenmentLighthouseRuntime/
 │   └── go.mod         # Go模块依赖
 ├── cli/               # 命令行工具
 │   ├── main.go        # 主入口
+│   ├── cac.go         # 舱门状态机命令（v1.3）
+│   ├── egress.go      # 出网门控自检命令（v1.3）
+│   ├── snap.go        # 快照与熔断命令（v1.3）
 │   ├── go.mod         # Go模块依赖
 │   └── go.sum         # Go模块依赖校验
 ├── commands/          # PowerShell命令实现
@@ -131,6 +143,9 @@ EnlightenmentLighthouseRuntime/
 ├── components/        # 组件目录
 ├── docs/              # 文档目录
 │   ├── ELR_PowerShell_使用说明.md # PowerShell使用说明
+│   ├── 20261228_ELR_CrossPlatform_Sandbox_Development_Plan.md # 跨平台沙箱开发计划（v1.3）
+│   ├── 20261229_ELR_CubeSandbox_Adoption_Implementation_Plan.md # CubeSandbox 借鉴实施计划（v1.3）
+│   ├── 20261229_ELR_CubeSandbox_Reference_Assessment.md # CubeSandbox 参考评估（v1.3）
 │   └── ...            # 其他文档
 ├── elr/               # 核心运行时
 │   ├── container.go   # 容器管理
@@ -142,6 +157,25 @@ EnlightenmentLighthouseRuntime/
 │   ├── sandbox_manager_client.go # 沙箱管理器客户端（自动重连 + 便捷方法）
 │   ├── crypto.go      # 加密工具
 │   ├── utils.go       # 工具函数
+│   ├── sandbox_provider.go # 沙箱提供者接口与能力声明（v1.3）
+│   ├── sandbox_provider_{linux,darwin,windows}.go # 三平台能力探测与隔离降级（v1.3）
+│   ├── cac/           # 舱门状态机子包（v1.3）
+│   │   ├── cac.go         # 状态/策略/事件定义与快照
+│   │   └── machine.go     # 五态迁移机（fail-closed）
+│   ├── cac_service.go # 舱门服务：状态落盘 + 出网策略下发（v1.3）
+│   ├── cac_http.go    # 舱门 HTTP 端点 /api/cac/*（v1.3）
+│   ├── egress/        # 出网门控子包（v1.3）
+│   │   ├── rule.go        # 规则模型与先到先得判定
+│   │   ├── proxy.go       # 每容器本地代理 + 凭证注入闸门
+│   │   ├── manager.go     # 代理 + 平台强制编排
+│   │   ├── policy.go      # 策略归一化与版本
+│   │   └── provider_{linux,darwin,windows}.go # 平台层强制手段
+│   ├── egress_service.go # 出网审计接线与代理环境注入（v1.3）
+│   ├── snapshot_service.go # 快照管理与 sqlite 存储（v1.3）
+│   ├── snapshot_fs.go + snapshot_fs_{linux,darwin,windows}.go # 平台克隆原语（v1.3）
+│   ├── snapshot_http.go # 快照控制面 /api/sandbox/snapshot*（v1.3）
+│   ├── circuit_breaker.go # 事件级熔断（v1.3）
+│   ├── circuit_http.go  # 熔断控制面 /api/sandbox/circuit/*（v1.3）
 │   ├── go.mod         # Go 模块依赖
 │   ├── ipc/           # IPC 通信子包（v1.1 新增）
 │   │   ├── messages.go    # IPCRequest/IPCResponse + 16 种请求类型
@@ -156,7 +190,8 @@ EnlightenmentLighthouseRuntime/
 │       ├── container_dao.go # 容器 DAO
 │       ├── sandbox_dao.go   # 沙箱 DAO
 │       ├── token_dao.go     # Token DAO + HashToken
-│       └── admin_dao.go     # Admin DAO
+│       ├── admin_dao.go     # Admin DAO
+│       └── snapshot_dao.go  # 快照与派生引用 DAO（v1.3）
 ├── examples/          # 示例
 │   ├── cpp/           # C++示例
 │   └── python/        # Python示例
@@ -203,6 +238,7 @@ EnlightenmentLighthouseRuntime/
 | IPC 通信 | Windows 命名管道 / Unix Domain Socket | 跨平台抽象 |
 | UUID | google/uuid | - |
 | 管道库 | gopkg.in/natefinch/npipe.v2 | Windows 命名管道 |
+| 系统调用 | golang.org/x/sys | reflink（FICLONE）/ clonefile 快照原语（v1.3） |
 
 ## 快速开始
 
@@ -244,7 +280,9 @@ cd Meta-CreationPower/05_Open_source_ProjectRepository/AIAgentFramework/Enlighte
 2. **构建**
 
 ```bash
-go build -o elr ./cli
+# 运行时（elr）与命令行（cli）是两个独立 module，分别构建
+cd elr && go build ./...
+cd ../cli && go build -o elr.exe .
 ```
 
 3. **安装**
@@ -346,6 +384,49 @@ elr sandbox unload-model --sandbox-id sandbox-id --model-id model-id
 # 在沙箱中运行模型
 elr sandbox run-model --sandbox-id sandbox-id --model-id model-id --input input-text
 ```
+
+#### 平台能力与安全基座（v1.3）
+
+```bash
+# 查看平台能力：生效/可达隔离等级、KVM、reflink、快照模式、出网门控（诚实披露降级项）
+elr sandbox capability
+
+# CAC 舱门状态机：查看状态 / 关闭 / 打开（可带白名单与规则文件）/ 人工确认 / 根锁 / 进入孵化态
+elr cac state    --container-id <container-id>
+elr cac close    --container-id <container-id>
+elr cac open     --container-id <container-id> --allow api.example.com
+elr cac open     --container-id <container-id> --rule-file rules.json
+elr cac confirm  --container-id <container-id>
+elr cac lock     --container-id <container-id>
+elr cac incubate --container-id <container-id>
+
+# 出网门控自检：DNS / TCP 连通性与经本地代理的放行结果
+elr egress selftest --host api.example.com --port 443
+elr egress selftest --url http://127.0.0.1:8080/health --proxy 127.0.0.1:41000
+
+# 快照：创建 / 列表 / 派生冷启动沙箱 / 原地回滚（仅 full）/ 删除 / 过期回收
+elr snap create   --container-id <container-id> [--mode full|fs-only] [--ttl 3600]
+elr snap list     [--container-id <container-id>]
+elr snap restore  --snapshot-id <snap-id>
+elr snap rollback --snapshot-id <snap-id>
+elr snap delete   --snapshot-id <snap-id>
+elr snap expire
+
+# 熔断：建立 S0 基线 / 触发熔断（冻结 → 取证 → 回滚）/ 查看熔断状态
+elr snap baseline --container-id <container-id>
+elr snap trip     --container-id <container-id> [--reason resource_breach] [--detail "cpu 100%"]
+elr snap status   --container-id <container-id>
+```
+
+对应 HTTP 端点（默认 16888 端口）：
+
+| 端点 | 说明 |
+|------|------|
+| `/api/cac/{state,close,open,confirm,lock,incubate}` | CAC 舱门状态机 |
+| `/api/sandbox/snapshot`（POST 创建 / GET 列表） | 快照创建与查询 |
+| `/api/sandbox/snapshot/{restore,delete,expire}` | 派生 / 删除 / 过期回收 |
+| `/api/sandbox/rollback` | 原地回滚（仅 full） |
+| `/api/sandbox/circuit/{baseline,trip,state}` | 熔断基线与触发 |
 
 #### 文件系统管理
 
@@ -641,13 +722,16 @@ go mod tidy
 3. **构建**
 
 ```bash
-go build -o elr ./cli
+cd elr && go build ./...
+cd ../cli && go build -o elr.exe .
 ```
 
 4. **测试**
 
 ```bash
-go test ./...
+# -p 1：sqlite 测试共享数据目录，串行执行避免并发干扰
+cd elr && go test -p 1 ./...
+cd ../cli && go test -p 1 ./...
 ```
 
 5. **运行**
