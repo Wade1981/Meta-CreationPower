@@ -17,6 +17,14 @@ const (
 	ReqSandboxDelete = "sandbox.delete"
 	ReqSandboxList   = "sandbox.list"
 
+	// 快照操作（P3，契约先行：控制面已按此命名对外暴露）
+	ReqSnapshotCreate   = "sandbox.snapshot"
+	ReqSnapshotList     = "sandbox.snapshot.list"
+	ReqSnapshotRestore  = "sandbox.snapshot.restore"
+	ReqSnapshotRollback = "sandbox.rollback"
+	ReqSnapshotDelete   = "sandbox.snapshot.delete"
+	ReqSnapshotExpire   = "sandbox.snapshot.expire"
+
 	// 项目操作
 	ReqProjectDeploy   = "project.deploy"
 	ReqProjectUndeploy = "project.undeploy"
@@ -24,7 +32,7 @@ const (
 	ReqProjectStop     = "project.stop"
 
 	// 系统操作
-	ReqPing  = "ping"
+	ReqPing     = "ping"
 	ReqShutdown = "shutdown"
 )
 

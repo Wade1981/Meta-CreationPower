@@ -13,7 +13,7 @@ import (
 
 	"github.com/tklauser/go-sysconf"
 
-	"github.com/shirou/gopsutil/v4/internal/common"
+	"micro_model/gopsutil/internal/common"
 )
 
 var ClocksPerSec = float64(100)

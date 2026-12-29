@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"elr"
+	"elr.local"
 )
 
 func main() {

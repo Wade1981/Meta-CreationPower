@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/shirou/gopsutil/v4/internal/common"
+	"micro_model/gopsutil/internal/common"
 )
 
 func ConnectionsWithContext(ctx context.Context, kind string) ([]ConnectionStat, error) {

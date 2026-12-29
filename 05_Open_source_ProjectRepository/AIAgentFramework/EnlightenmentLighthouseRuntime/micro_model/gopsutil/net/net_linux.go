@@ -16,7 +16,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/shirou/gopsutil/v4/internal/common"
+	"micro_model/gopsutil/internal/common"
 )
 
 const ( // Conntrack Column numbers

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/shirou/gopsutil/v4/internal/common"
+	"micro_model/gopsutil/internal/common"
 )
 
 func LabelWithContext(_ context.Context, _ string) (string, error) {

@@ -40,19 +40,19 @@ func (dao *BaseDAO) WithTx(fn func(*sql.Tx) error) error {
 	if err != nil {
 		return err
 	}
-	
+
 	defer func() {
 		if p := recover(); p != nil {
 			tx.Rollback()
 			panic(p)
 		}
 	}()
-	
+
 	if err := fn(tx); err != nil {
 		tx.Rollback()
 		return err
 	}
-	
+
 	return tx.Commit()
 }
 
@@ -61,7 +61,7 @@ func (dao *BaseDAO) Count(table string, where string, args ...interface{}) (int,
 	if where != "" {
 		query += " WHERE " + where
 	}
-	
+
 	var count int
 	err := dao.db.QueryRow(query, args...).Scan(&count)
 	return count, err

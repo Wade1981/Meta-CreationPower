@@ -24,28 +24,28 @@ func NewNetworkManager(port int) *NetworkManager {
 
 func (n *NetworkManager) Start() error {
 	handler := http.NewServeMux()
-	
+
 	handler.HandleFunc("/health", n.healthCheck)
 	handler.HandleFunc("/api/status", n.getStatus)
 	handler.HandleFunc("/api/network/status", n.getNetworkStatus)
 	handler.HandleFunc("/api/container/list", n.listContainers)
 	handler.HandleFunc("/api/model/list", n.listModels)
-	
+
 	serverAddr := fmt.Sprintf(":%d", n.port)
 	n.server = &http.Server{
 		Addr:    serverAddr,
 		Handler: handler,
 	}
-	
+
 	fmt.Printf("ELR Network Service starting on port %d\n", n.port)
 	fmt.Printf("Address: http://localhost:%d\n", n.port)
-	
+
 	go func() {
 		if err := n.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			fmt.Printf("Network service error: %v\n", err)
 		}
 	}()
-	
+
 	return nil
 }
 
@@ -146,30 +146,30 @@ func (n *NetworkManager) listModels(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	port := 8080
-	
+
 	if len(os.Args) > 1 {
 		fmt.Sscanf(os.Args[1], "%d", &port)
 	}
-	
+
 	nm := NewNetworkManager(port)
-	
+
 	if err := nm.Start(); err != nil {
 		fmt.Printf("Failed to start network service: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	fmt.Println("ELR Network Service started successfully!")
 	fmt.Println("Press Ctrl+C to stop")
-	
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	<-sigCh
-	
+
 	fmt.Println("\nShutting down ELR Network Service...")
 	if err := nm.Stop(); err != nil {
 		fmt.Printf("Failed to stop network service: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	fmt.Println("ELR Network Service stopped successfully!")
 }

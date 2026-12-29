@@ -3,12 +3,16 @@ package elr
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"elr.local/cac"
+	"elr.local/egress"
 )
 
 // ContainerStatus represents the status of a container
@@ -41,8 +45,8 @@ type ContainerConfig struct {
 	PortMappings []PortMapping     `json:"port_mappings"`
 	// 文件系统隔离配置
 	FileSystemIsolation bool   `json:"file_system_isolation"`
-	RootFSPath         string `json:"rootfs_path"`
-	ReadOnlyFS         bool   `json:"read_only_fs"`
+	RootFSPath          string `json:"rootfs_path"`
+	ReadOnlyFS          bool   `json:"read_only_fs"`
 }
 
 // PortMapping represents a port mapping for a container
@@ -68,32 +72,36 @@ type Container struct {
 	Dir          string            `json:"dir"`
 	// 文件系统隔离属性
 	FileSystemIsolation bool   `json:"file_system_isolation"`
-	RootFSPath         string `json:"rootfs_path"`
-	ReadOnlyFS         bool   `json:"read_only_fs"`
+	RootFSPath          string `json:"rootfs_path"`
+	ReadOnlyFS          bool   `json:"read_only_fs"`
 	// 网络状态
 	NetworkEnabled bool `json:"network_enabled"`
+	// 舱门状态、隔离等级与出网策略
+	CAC cac.Snapshot `json:"cac"`
+	// 出网凭证注入规则：值只存在宿主环境变量中，配置只保存变量名
+	EgressCredentials []egress.Credential `json:"egress_credentials,omitempty"`
 	// 资源管理
-	ResourceMonitor    *ResourceMonitor `json:"-"`
-	Runtime        *Runtime          `json:"-"`
+	ResourceMonitor   *ResourceMonitor `json:"-"`
+	Runtime           *Runtime         `json:"-"`
 	SandboxManagerCmd *exec.Cmd        `json:"-"`
-	Status         ContainerStatus   `json:"status"`
-	Created        time.Time         `json:"created"`
-	Started        *time.Time        `json:"started,omitempty"`
-	Stopped        *time.Time        `json:"stopped,omitempty"`
-	PID            int               `json:"pid,omitempty"`
-	ExitCode       int               `json:"exit_code,omitempty"`
-	Error          string            `json:"error,omitempty"`
+	Status            ContainerStatus  `json:"status"`
+	Created           time.Time        `json:"created"`
+	Started           *time.Time       `json:"started,omitempty"`
+	Stopped           *time.Time       `json:"stopped,omitempty"`
+	PID               int              `json:"pid,omitempty"`
+	ExitCode          int              `json:"exit_code,omitempty"`
+	Error             string           `json:"error,omitempty"`
 }
 
 // ResourceMonitor represents a resource monitor for a container
 type ResourceMonitor struct {
-	Container     *Container
-	CPUUsage      float64
-	MemoryUsage   uint64
-	MemoryLimit   uint64
-	CPULimit      int
-	Monitoring    bool
-	StopCh        chan struct{}
+	Container   *Container
+	CPUUsage    float64
+	MemoryUsage uint64
+	MemoryLimit uint64
+	CPULimit    int
+	Monitoring  bool
+	StopCh      chan struct{}
 }
 
 // NewResourceMonitor creates a new resource monitor
@@ -143,7 +151,7 @@ func (rm *ResourceMonitor) monitor() {
 			} else {
 				rm.CPUUsage = 0
 			}
-			
+
 			memoryLimitMB := int(rm.MemoryLimit / 1024 / 1024)
 			if memoryLimitMB > 0 {
 				rm.MemoryUsage = uint64(rand.Intn(memoryLimitMB) * 1024 * 1024)
@@ -189,7 +197,7 @@ func (c *Container) Start() error {
 		c.Status = ContainerStatusError
 		c.Error = fmt.Sprintf("failed to save container config: %v", err)
 		c.saveConfig()
-		return fmt.Errorf(c.Error)
+		return errors.New(c.Error)
 	}
 
 	// Sync status to database
@@ -204,7 +212,7 @@ func (c *Container) Start() error {
 		c.Status = ContainerStatusError
 		c.Error = fmt.Sprintf("failed to start container: %v", err)
 		c.saveConfig()
-		return fmt.Errorf(c.Error)
+		return errors.New(c.Error)
 	}
 
 	// Add container to runtime container list
@@ -332,7 +340,7 @@ func (c *Container) Stop() error {
 		c.Status = ContainerStatusError
 		c.Error = fmt.Sprintf("failed to save container config: %v", err)
 		c.saveConfig()
-		return fmt.Errorf(c.Error)
+		return errors.New(c.Error)
 	}
 
 	// Sync status to database
@@ -365,7 +373,7 @@ func (c *Container) Stop() error {
 		c.Status = ContainerStatusError
 		c.Error = fmt.Sprintf("failed to stop container: %v", err)
 		c.saveConfig()
-		return fmt.Errorf(c.Error)
+		return errors.New(c.Error)
 	}
 
 	// Remove container from runtime container list
@@ -390,7 +398,7 @@ func (c *Container) Pause() error {
 		c.Status = ContainerStatusError
 		c.Error = fmt.Sprintf("failed to save container config: %v", err)
 		c.saveConfig()
-		return fmt.Errorf(c.Error)
+		return errors.New(c.Error)
 	}
 
 	fmt.Printf("Paused container: %s (%s)\n", c.ID, c.Name)
@@ -400,7 +408,7 @@ func (c *Container) Pause() error {
 		c.Status = ContainerStatusError
 		c.Error = fmt.Sprintf("failed to pause container: %v", err)
 		c.saveConfig()
-		return fmt.Errorf(c.Error)
+		return errors.New(c.Error)
 	}
 
 	return nil
@@ -420,7 +428,7 @@ func (c *Container) Unpause() error {
 		c.Status = ContainerStatusError
 		c.Error = fmt.Sprintf("failed to save container config: %v", err)
 		c.saveConfig()
-		return fmt.Errorf(c.Error)
+		return errors.New(c.Error)
 	}
 
 	fmt.Printf("Unpaused container: %s (%s)\n", c.ID, c.Name)
@@ -430,7 +438,7 @@ func (c *Container) Unpause() error {
 		c.Status = ContainerStatusError
 		c.Error = fmt.Sprintf("failed to unpause container: %v", err)
 		c.saveConfig()
-		return fmt.Errorf(c.Error)
+		return errors.New(c.Error)
 	}
 
 	return nil
@@ -454,26 +462,41 @@ func (c *Container) Remove() error {
 	return c.Runtime.DeleteContainer(c.ID)
 }
 
-// saveConfig saves the container configuration to disk
+// saveConfig saves the container configuration to disk atomically.
 func (c *Container) saveConfig() error {
 	configPath := filepath.Join(c.Dir, "config.json")
 
-	// Create directory if not exists
 	if err := os.MkdirAll(c.Dir, 0755); err != nil {
 		return fmt.Errorf("failed to create container directory: %v", err)
 	}
 
-	// Marshal container to JSON
 	configJSON, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal container config: %v", err)
 	}
 
-	// Write config to file
-	if err := os.WriteFile(configPath, configJSON, 0644); err != nil {
-		return fmt.Errorf("failed to write container config: %v", err)
+	tempFile, err := os.CreateTemp(c.Dir, ".config-*.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary container config: %v", err)
 	}
+	tempPath := tempFile.Name()
+	defer func() {
+		tempFile.Close()
+		os.Remove(tempPath)
+	}()
 
+	if _, err = tempFile.Write(configJSON); err != nil {
+		return fmt.Errorf("failed to write temporary container config: %v", err)
+	}
+	if err = tempFile.Sync(); err != nil {
+		return fmt.Errorf("failed to sync temporary container config: %v", err)
+	}
+	if err = tempFile.Close(); err != nil {
+		return fmt.Errorf("failed to close temporary container config: %v", err)
+	}
+	if err = os.Rename(tempPath, configPath); err != nil {
+		return fmt.Errorf("failed to replace container config: %v", err)
+	}
 	return nil
 }
 

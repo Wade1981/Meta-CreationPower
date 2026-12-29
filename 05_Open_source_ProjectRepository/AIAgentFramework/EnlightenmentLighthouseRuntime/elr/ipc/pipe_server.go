@@ -16,14 +16,14 @@ type RequestHandler func(req *IPCRequest) *IPCResponse
 
 // PipeServer 管道服务器
 type PipeServer struct {
-	listener   PipeListener
-	handlers   map[string]RequestHandler
-	handlerMu  sync.RWMutex
-	stopCh     chan struct{}
-	wg         sync.WaitGroup
-	running    bool
-	runningMu  sync.Mutex
-	dataDir    string
+	listener  PipeListener
+	handlers  map[string]RequestHandler
+	handlerMu sync.RWMutex
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
+	running   bool
+	runningMu sync.Mutex
+	dataDir   string
 }
 
 // NewPipeServer 创建新的管道服务器

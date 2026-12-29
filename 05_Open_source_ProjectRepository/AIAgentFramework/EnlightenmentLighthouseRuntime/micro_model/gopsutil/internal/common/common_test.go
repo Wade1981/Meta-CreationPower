@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/shirou/gopsutil/v4/common"
+	"micro_model/gopsutil/common"
 )
 
 func TestReadlines(t *testing.T) {

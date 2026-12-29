@@ -9,21 +9,21 @@ func (dm *DatabaseManager) initSchema() error {
 	if err := dm.initDataSchema(); err != nil {
 		return err
 	}
-	
+
 	if err := dm.initMetricsSchema(); err != nil {
 		return err
 	}
-	
+
 	if err := dm.initLogsSchema(); err != nil {
 		return err
 	}
-	
+
 	return nil
 }
 
 func (dm *DatabaseManager) initDataSchema() error {
 	db := dm.dataDB
-	
+
 	schemas := []string{
 		`CREATE TABLE IF NOT EXISTS containers (
 			id TEXT PRIMARY KEY,
@@ -41,7 +41,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			config TEXT,
 			metadata TEXT
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS sandboxes (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -55,7 +55,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			config TEXT,
 			FOREIGN KEY (container_id) REFERENCES containers(id)
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS models (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -70,7 +70,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			updated_at TIMESTAMP,
 			metadata TEXT
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS projects (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -84,7 +84,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			deployed_at TIMESTAMP,
 			FOREIGN KEY (sandbox_id) REFERENCES sandboxes(id)
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
 			username TEXT NOT NULL UNIQUE,
@@ -95,7 +95,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			last_login_at TIMESTAMP,
 			is_active INTEGER DEFAULT 1
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS admins (
 			id TEXT PRIMARY KEY,
 			username TEXT NOT NULL UNIQUE,
@@ -111,7 +111,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			FOREIGN KEY (group_id) REFERENCES admin_groups(id),
 			FOREIGN KEY (token_id) REFERENCES tokens(id)
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS admin_groups (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL UNIQUE,
@@ -120,7 +120,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS tokens (
 			id TEXT PRIMARY KEY,
 			user_id TEXT,
@@ -141,7 +141,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			FOREIGN KEY (user_id) REFERENCES users(id),
 			FOREIGN KEY (admin_id) REFERENCES admins(id)
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS token_stats (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			token_id TEXT NOT NULL,
@@ -153,7 +153,7 @@ func (dm *DatabaseManager) initDataSchema() error {
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (token_id) REFERENCES tokens(id)
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS sandbox_container_mapping (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			sandbox_id TEXT NOT NULL UNIQUE,
@@ -161,13 +161,13 @@ func (dm *DatabaseManager) initDataSchema() error {
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
 	}
-	
+
 	for _, schema := range schemas {
 		if _, err := db.Exec(schema); err != nil {
 			return fmt.Errorf("failed to create table: %v", err)
 		}
 	}
-	
+
 	indexes := []string{
 		`CREATE INDEX IF NOT EXISTS idx_containers_status ON containers(status)`,
 		`CREATE INDEX IF NOT EXISTS idx_containers_created_at ON containers(created_at)`,
@@ -189,19 +189,24 @@ func (dm *DatabaseManager) initDataSchema() error {
 		`CREATE INDEX IF NOT EXISTS idx_token_stats_token_id ON token_stats(token_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_token_stats_date ON token_stats(date)`,
 	}
-	
+
 	for _, index := range indexes {
 		if _, err := db.Exec(index); err != nil {
 			return fmt.Errorf("failed to create index: %v", err)
 		}
 	}
-	
+
+	// 快照表（P3）：DDL 与 EnsureSnapshotSchema 共用，保持迁移入口一致
+	if err := EnsureSnapshotSchema(db); err != nil {
+		return fmt.Errorf("failed to create snapshot schema: %v", err)
+	}
+
 	return nil
 }
 
 func (dm *DatabaseManager) initMetricsSchema() error {
 	db := dm.metricsDB
-	
+
 	schemas := []string{
 		`CREATE TABLE IF NOT EXISTS resource_metrics (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -220,7 +225,7 @@ func (dm *DatabaseManager) initMetricsSchema() error {
 			process_count INTEGER,
 			thread_count INTEGER
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS alert_rules (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -234,7 +239,7 @@ func (dm *DatabaseManager) initMetricsSchema() error {
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS alerts (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			rule_id TEXT,
@@ -251,13 +256,13 @@ func (dm *DatabaseManager) initMetricsSchema() error {
 			FOREIGN KEY (rule_id) REFERENCES alert_rules(id)
 		)`,
 	}
-	
+
 	for _, schema := range schemas {
 		if _, err := db.Exec(schema); err != nil {
 			return fmt.Errorf("failed to create metrics table: %v", err)
 		}
 	}
-	
+
 	indexes := []string{
 		`CREATE INDEX IF NOT EXISTS idx_metrics_target ON resource_metrics(target_id, target_type)`,
 		`CREATE INDEX IF NOT EXISTS idx_metrics_timestamp ON resource_metrics(timestamp)`,
@@ -268,19 +273,19 @@ func (dm *DatabaseManager) initMetricsSchema() error {
 		`CREATE INDEX IF NOT EXISTS idx_alerts_severity ON alerts(severity)`,
 		`CREATE INDEX IF NOT EXISTS idx_alerts_timestamp ON alerts(fired_at)`,
 	}
-	
+
 	for _, index := range indexes {
 		if _, err := db.Exec(index); err != nil {
 			return fmt.Errorf("failed to create metrics index: %v", err)
 		}
 	}
-	
+
 	return nil
 }
 
 func (dm *DatabaseManager) initLogsSchema() error {
 	db := dm.logsDB
-	
+
 	schemas := []string{
 		`CREATE TABLE IF NOT EXISTS access_logs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -295,7 +300,7 @@ func (dm *DatabaseManager) initLogsSchema() error {
 			endpoint_type TEXT,
 			timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS audit_logs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id TEXT,
@@ -310,7 +315,7 @@ func (dm *DatabaseManager) initLogsSchema() error {
 			ip_address TEXT,
 			timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
-		
+
 		`CREATE TABLE IF NOT EXISTS runtime_data (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			sandbox_id TEXT,
@@ -321,13 +326,13 @@ func (dm *DatabaseManager) initLogsSchema() error {
 			timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
 	}
-	
+
 	for _, schema := range schemas {
 		if _, err := db.Exec(schema); err != nil {
 			return fmt.Errorf("failed to create logs table: %v", err)
 		}
 	}
-	
+
 	indexes := []string{
 		`CREATE INDEX IF NOT EXISTS idx_access_container ON access_logs(container_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_access_timestamp ON access_logs(timestamp)`,
@@ -342,13 +347,13 @@ func (dm *DatabaseManager) initLogsSchema() error {
 		`CREATE INDEX IF NOT EXISTS idx_runtime_model ON runtime_data(model_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_runtime_timestamp ON runtime_data(timestamp)`,
 	}
-	
+
 	for _, index := range indexes {
 		if _, err := db.Exec(index); err != nil {
 			return fmt.Errorf("failed to create logs index: %v", err)
 		}
 	}
-	
+
 	return nil
 }
 
@@ -389,18 +394,18 @@ func (dm *DatabaseManager) WithTransaction(db *sql.DB, fn func(*sql.Tx) error) e
 	if err != nil {
 		return err
 	}
-	
+
 	defer func() {
 		if p := recover(); p != nil {
 			tx.Rollback()
 			panic(p)
 		}
 	}()
-	
+
 	if err := fn(tx); err != nil {
 		tx.Rollback()
 		return err
 	}
-	
+
 	return tx.Commit()
 }

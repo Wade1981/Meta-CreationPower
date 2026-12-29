@@ -12,10 +12,10 @@ import (
 )
 
 type SandboxStore struct {
-	db          *sql.DB
-	dataDir     string
-	sandboxDir  string
-	mutex       sync.RWMutex
+	db         *sql.DB
+	dataDir    string
+	sandboxDir string
+	mutex      sync.RWMutex
 }
 
 var (
@@ -94,11 +94,11 @@ func (s *SandboxStore) CreateSandbox(sandboxID, name, containerID, status string
 
 	metaFile := filepath.Join(sandboxDir, "sandbox.json")
 	meta := map[string]interface{}{
-		"id":            sandboxID,
-		"name":          name,
-		"container_id":   containerID,
-		"status":        status,
-		"created_at":    time.Now().Format(time.RFC3339),
+		"id":           sandboxID,
+		"name":         name,
+		"container_id": containerID,
+		"status":       status,
+		"created_at":   time.Now().Format(time.RFC3339),
 	}
 
 	return writeJSON(metaFile, meta)
@@ -166,14 +166,14 @@ func (s *SandboxStore) CreateContainer(containerID, name, image, status string, 
 
 	dao := database.NewContainerDAO(s.db)
 	container := &database.Container{
-		ID:            containerID,
-		Name:          name,
-		Image:         image,
-		Status:        status,
-		CPULimit:      cpuLimit,
-		MemoryLimit:   memoryLimit,
-		DiskLimit:     diskLimit,
-		CreatedAt:     time.Now(),
+		ID:          containerID,
+		Name:        name,
+		Image:       image,
+		Status:      status,
+		CPULimit:    cpuLimit,
+		MemoryLimit: memoryLimit,
+		DiskLimit:   diskLimit,
+		CreatedAt:   time.Now(),
 	}
 
 	return dao.Create(container)

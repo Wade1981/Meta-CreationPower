@@ -108,6 +108,15 @@ func main() {
 	// 沙箱管理命令
 	case "sandbox":
 		sandboxCommand()
+	// 舱门状态机命令
+	case "cac":
+		cacCommand()
+	// 出网门控命令
+	case "egress":
+		egressCommand()
+	// 快照管理命令
+	case "snap":
+		snapCommand()
 	// API 服务命令
 	case "api":
 		apiCommand()
@@ -662,6 +671,11 @@ func printHelp() {
 	fmt.Println("  sandbox load-model Load model into sandbox")
 	fmt.Println("  sandbox unload-model Unload model from sandbox")
 	fmt.Println("  sandbox run-model Run model in sandbox")
+	fmt.Println("  sandbox capability Show platform sandbox capabilities")
+	// 舱门状态机命令
+	fmt.Println("  cac state|close|open|confirm|lock --container-id <id> [--allow <sources>]  Manage CAC state")
+	fmt.Println("  egress selftest --host <host> | --url <url> --proxy <addr>  Verify egress gating")
+	fmt.Println("  snap create|list|restore|rollback|delete|expire --container-id <id> --snapshot-id <id>  Manage snapshots")
 	// 项目管理命令
 	fmt.Println("  project list      List all projects")
 	fmt.Println("  project create    Create a new project")
@@ -1002,10 +1016,7 @@ func startRuntime() {
 		}
 
 		cmd := exec.Command(execPath, args...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{
-			HideWindow:    true,
-			CreationFlags: 0x08000000,
-		}
+		setDetachedProcAttr(cmd)
 
 		err = cmd.Start()
 		if err != nil {
@@ -1320,10 +1331,7 @@ func ensureELRRunning() {
 
 	// 启动后台进程
 	cmd := exec.Command(execPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: 0x08000000,
-	}
+	setDetachedProcAttr(cmd)
 
 	err = cmd.Start()
 	if err != nil {
@@ -2071,10 +2079,44 @@ func sandboxCommand() {
 		unloadModelFromSandbox()
 	case "run-model":
 		runModelInSandbox()
+	case "capability":
+		showSandboxCapability()
 	default:
 		fmt.Printf("Unknown sandbox subcommand: %s\n", subcommand)
 		printHelp()
 		os.Exit(1)
+	}
+}
+
+// showSandboxCapability 输出当前平台的沙箱能力探测结果
+// 本地执行，无需 ELR 运行时；隔离等级与缺失能力按诚实披露原则显式标注
+func showSandboxCapability() {
+	caps := elr.GetSandboxProvider().Capabilities()
+
+	yn := func(b bool) string {
+		if b {
+			return "yes"
+		}
+		return "no"
+	}
+
+	fmt.Println("ELR Sandbox Capability")
+	fmt.Println("======================")
+	fmt.Printf("%-20s%s\n", "Platform:", caps.Platform)
+	fmt.Printf("%-20s%s\n", "Isolation level:", caps.IsolationLevel)
+	fmt.Printf("%-20s%s\n", "Max isolation:", caps.MaxIsolationLevel)
+	fmt.Printf("%-20s%s\n", "KVM:", yn(caps.KVM))
+	fmt.Printf("%-20s%s\n", "Reflink:", yn(caps.Reflink))
+	fmt.Printf("%-20s%s\n", "eBPF:", yn(caps.EBPF))
+	fmt.Printf("%-20s%s\n", "Snapshot:", yn(caps.Snapshot))
+	fmt.Printf("%-20s%s\n", "Egress policy:", yn(caps.EgressPolicy))
+	fmt.Printf("%-20s%s\n", "Credential inj.:", yn(caps.CredentialInjection))
+
+	if len(caps.Notes) > 0 {
+		fmt.Println("\nNotes:")
+		for _, n := range caps.Notes {
+			fmt.Printf("  - %s\n", n)
+		}
 	}
 }
 
@@ -2536,9 +2578,7 @@ func runModelInSandbox() {
 		cmd.Stdout = nil
 		cmd.Stderr = nil
 		cmd.Env = append(os.Environ(), "ELR_BACKGROUND=1")
-		cmd.SysProcAttr = &syscall.SysProcAttr{
-			CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP,
-		}
+		setNewProcessGroupProcAttr(cmd)
 
 		if err := cmd.Start(); err != nil {
 			fmt.Printf("Error starting model in background: %v\n", err)
@@ -5340,7 +5380,7 @@ func isAddressAccessible(address string, port int) bool {
 	for _, ip := range ips {
 		// For IPv4 addresses
 		if ip.To4() != nil {
-			addr := fmt.Sprintf("%s:%d", ip.String(), port)
+			addr := net.JoinHostPort(ip.String(), fmt.Sprint(port))
 			conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
 			if err != nil {
 				// Cannot connect to the address:port
@@ -7982,6 +8022,21 @@ func handleCommand(args []string) {
 		modelCommand()
 	case "sandbox":
 		sandboxCommand()
+	case "cac":
+		originalArgs := os.Args
+		os.Args = append([]string{"elr"}, args...)
+		cacCommand()
+		os.Args = originalArgs
+	case "egress":
+		originalEgressArgs := os.Args
+		os.Args = append([]string{"elr"}, args...)
+		egressCommand()
+		os.Args = originalEgressArgs
+	case "snap":
+		originalSnapArgs := os.Args
+		os.Args = append([]string{"elr"}, args...)
+		snapCommand()
+		os.Args = originalSnapArgs
 	case "api":
 		apiCommand()
 	case "fs":

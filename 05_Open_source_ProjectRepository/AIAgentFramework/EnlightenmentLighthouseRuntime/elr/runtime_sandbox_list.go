@@ -214,21 +214,21 @@ func findContainerIDByName(containerName string) string {
 func findContainerFromSandboxState(sandboxID, dataDir string) (string, error) {
 	sandboxDir := filepath.Join(dataDir, "sandboxes", sandboxID)
 	stateFile := filepath.Join(sandboxDir, "sandbox-state.json")
-	
+
 	data, err := os.ReadFile(stateFile)
 	if err != nil {
 		return "", fmt.Errorf("failed to read sandbox state: %w", err)
 	}
-	
+
 	var state struct {
-		ContainerID string `json:"container_id"`
+		ContainerID   string `json:"container_id"`
 		ContainerName string `json:"container_name"`
 	}
-	
+
 	if err := json.Unmarshal(data, &state); err != nil {
 		return "", fmt.Errorf("failed to parse sandbox state: %w", err)
 	}
-	
+
 	// 优先返回 container_id，如果为空则返回 container_name
 	if state.ContainerID != "" {
 		return state.ContainerID, nil
@@ -236,6 +236,6 @@ func findContainerFromSandboxState(sandboxID, dataDir string) (string, error) {
 	if state.ContainerName != "" {
 		return state.ContainerName, nil
 	}
-	
+
 	return "", fmt.Errorf("no container information found in sandbox state")
 }

@@ -14,9 +14,9 @@ import (
 
 // unixPipeListener 是 Unix 平台上的管道监听器
 type unixPipeListener struct {
-	listener  net.Listener
+	listener   net.Listener
 	socketPath string
-	pipeName  string
+	pipeName   string
 }
 
 // Accept 接受新的连接

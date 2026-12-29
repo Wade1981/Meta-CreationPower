@@ -22,7 +22,7 @@ type RunningContainerInfo struct {
 
 // Global runtime container list instance
 var (
-	runtimeContainerList *RuntimeContainerList
+	runtimeContainerList     *RuntimeContainerList
 	runtimeContainerListOnce sync.Once
 )
 
@@ -99,7 +99,7 @@ func (rcl *RuntimeContainerList) save() {
 	if rcl.filePath == "" {
 		return
 	}
-	
+
 	data, err := json.MarshalIndent(rcl.containers, "", "  ")
 	if err != nil {
 		return
@@ -113,7 +113,7 @@ func (rcl *RuntimeContainerList) load() {
 	if rcl.filePath == "" {
 		return
 	}
-	
+
 	data, err := os.ReadFile(rcl.filePath)
 	if err != nil {
 		return

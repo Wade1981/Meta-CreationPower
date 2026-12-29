@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	"elr.local/ipc"
@@ -26,10 +25,10 @@ type SandboxState struct {
 
 // ProjectState 项目状态
 type ProjectState struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Status     string `json:"status"` // deployed / running / stopped
-	SandboxID  string `json:"sandbox_id,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"` // deployed / running / stopped
+	SandboxID string `json:"sandbox_id,omitempty"`
 }
 
 // SandboxManager 沙箱管理器
@@ -42,9 +41,9 @@ type SandboxManager struct {
 	mutex        sync.Mutex
 
 	// 本地状态
-	loadedModels  map[string]*mmodel.ModelAdapter
-	sandboxes     map[string]*SandboxState
-	projects      map[string]*ProjectState
+	loadedModels map[string]*mmodel.ModelAdapter
+	sandboxes    map[string]*SandboxState
+	projects     map[string]*ProjectState
 
 	// 模型管理器（懒加载）
 	modelManager *mmodel.ModelManager
@@ -53,12 +52,12 @@ type SandboxManager struct {
 // NewSandboxManager 创建新的沙箱管理器
 func NewSandboxManager(containerID, containerDir string) *SandboxManager {
 	return &SandboxManager{
-		containerID:   containerID,
-		containerDir:  containerDir,
-		stopChan:      make(chan struct{}),
-		loadedModels:  make(map[string]*mmodel.ModelAdapter),
-		sandboxes:     make(map[string]*SandboxState),
-		projects:      make(map[string]*ProjectState),
+		containerID:  containerID,
+		containerDir: containerDir,
+		stopChan:     make(chan struct{}),
+		loadedModels: make(map[string]*mmodel.ModelAdapter),
+		sandboxes:    make(map[string]*SandboxState),
+		projects:     make(map[string]*ProjectState),
 	}
 }
 
@@ -534,18 +533,17 @@ func (sm *SandboxManager) IsRunning() bool {
 
 // StartSandboxManagerInContainer 在容器中启动沙箱管理器子进程
 func StartSandboxManagerInContainer(containerID, containerDir string) (*exec.Cmd, error) {
-	execPath, err := os.Executable()
+	// 使用容器独立二进制副本：平台出网门控据此路径封堵，不影响宿主运行时本身。
+	execPath, err := ensureSandboxExecutable(containerDir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get executable path: %v", err)
+		return nil, err
 	}
 
 	args := []string{"sandbox-manager", containerID, containerDir}
 
 	cmd := exec.Command(execPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: 0x08000000, // CREATE_NEW_PROCESS_GROUP
-	}
+	applyEgressProxyEnv(cmd, containerDir)
+	setDetachedProcAttr(cmd)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -559,6 +557,9 @@ func StartSandboxManagerInContainer(containerID, containerDir string) (*exec.Cmd
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start sandbox manager: %v", err)
+	}
+	if cmd.Process != nil {
+		_ = writeSandboxPid(containerDir, cmd.Process.Pid)
 	}
 
 	// 异步读取子进程输出

@@ -2,6 +2,7 @@
 package elr
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,10 +11,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-	"unsafe"
 
+	"elr.local/cac"
 	"elr.local/database"
 	"gopkg.in/yaml.v2"
 )
@@ -138,19 +138,7 @@ func (p *WindowsPlatform) Name() string {
 
 // Version returns the platform version
 func (p *WindowsPlatform) Version() string {
-	var versionInfo struct {
-		OSVersionInfoSize uint32
-		MajorVersion      uint32
-		MinorVersion      uint32
-		BuildNumber       uint32
-		PlatformID        uint32
-		CSDVersion        [128]uint16
-	}
-
-	versionInfo.OSVersionInfoSize = uint32(unsafe.Sizeof(versionInfo))
-	syscall.Syscall(syscall.NewLazyDLL("kernel32.dll").NewProc("GetVersionExW").Addr(), 1, uintptr(unsafe.Pointer(&versionInfo)), 0, 0)
-
-	return fmt.Sprintf("%d.%d.%d", versionInfo.MajorVersion, versionInfo.MinorVersion, versionInfo.BuildNumber)
+	return windowsVersionString()
 }
 
 // Init initializes the platform
@@ -538,7 +526,7 @@ func (p *WindowsPlatform) UnmountFileSystem(c *Container) error {
 }
 
 // createJobObject creates a new job object for process isolation
-func (p *WindowsPlatform) createJobObject() (syscall.Handle, error) {
+func (p *WindowsPlatform) createJobObject() (jobHandle, error) {
 	// Simplified implementation to avoid undefined constants
 	// In a real implementation, we would use the appropriate Windows API calls
 	// For now, we'll just return a dummy handle
@@ -546,7 +534,7 @@ func (p *WindowsPlatform) createJobObject() (syscall.Handle, error) {
 }
 
 // setJobObjectLimits sets limits for a job object
-func (p *WindowsPlatform) setJobObjectLimits(jobHandle syscall.Handle, cpuLimit, memLimit int) error {
+func (p *WindowsPlatform) setJobObjectLimits(handle jobHandle, cpuLimit, memLimit int) error {
 	// Simplified implementation to avoid undefined constants
 	// In a real implementation, we would use the appropriate Windows API calls
 	// For now, we'll just log the limits
@@ -555,7 +543,7 @@ func (p *WindowsPlatform) setJobObjectLimits(jobHandle syscall.Handle, cpuLimit,
 }
 
 // createContainerProcess creates a new process for the container
-func (p *WindowsPlatform) createContainerProcess(c *Container, jobHandle syscall.Handle) error {
+func (p *WindowsPlatform) createContainerProcess(c *Container, handle jobHandle) error {
 	// Get command to run
 	command := c.Command
 	if command == "" {
@@ -984,7 +972,7 @@ func (p *WindowsPlatform) startAppContainer(c *Container) error {
 		fmt.Printf("Warning: Failed to start AppContainer: %v\n", err)
 		fmt.Printf("Output: %s\n", string(output))
 		// Fallback to basic process creation if AppContainers is not available
-		return p.createContainerProcess(c, syscall.Handle(0))
+		return p.createContainerProcess(c, 0)
 	}
 
 	// Parse PID
@@ -992,7 +980,7 @@ func (p *WindowsPlatform) startAppContainer(c *Container) error {
 	if _, err := fmt.Sscanf(string(output), "%d", &pid); err != nil {
 		fmt.Printf("Warning: Failed to parse AppContainer PID: %v\n", err)
 		// Fallback to basic process creation if AppContainers is not available
-		return p.createContainerProcess(c, syscall.Handle(0))
+		return p.createContainerProcess(c, 0)
 	}
 
 	c.PID = pid
@@ -1427,6 +1415,7 @@ func (r *Runtime) CreateContainer(config ContainerConfig) (*Container, error) {
 		RootFSPath:          config.RootFSPath,
 		ReadOnlyFS:          config.ReadOnlyFS,
 		NetworkEnabled:      false, // 默认禁用网络
+		CAC:                 cac.InitialSnapshot(string(GetSandboxProvider().Capabilities().IsolationLevel)),
 		Runtime:             r,
 		Status:              ContainerStatusCreated,
 		Created:             time.Now(),
@@ -1606,6 +1595,11 @@ func (r *Runtime) DeleteContainer(id string) error {
 	// Call platform-specific container deletion
 	if err := r.Platform.DeleteContainer(container); err != nil {
 		return fmt.Errorf("failed to delete container on platform: %v", err)
+	}
+
+	// 撤销出网门控（防火墙规则与本地代理），避免规则残留影响后续容器
+	if removeErr := newEgressManager(r).Remove(context.Background(), container.ID); removeErr != nil {
+		fmt.Printf("Warning: failed to revoke egress policy for container %s: %v\n", container.ID, removeErr)
 	}
 
 	// Remove container from runtime

@@ -8,29 +8,36 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
-	"time"
 	"runtime"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 // NetworkManager 网络管理器
 type NetworkManager struct {
-	runtime       *Runtime
-	port          int
-	server        *http.Server
+	runtime         *Runtime
+	port            int
+	server          *http.Server
 	securityManager *SecurityManager
 	networkIsolator *NetworkIsolator
+	cacService      *CACService
+	// 快照控制面：首次访问时按 Runtime 接线，失败结果一并缓存
+	snapshotOnce sync.Once
+	snapshotSvc  SnapshotManager
+	snapshotErr  error
 }
 
 // NewNetworkManager 创建网络管理器
 func NewNetworkManager(runtime *Runtime, port int) *NetworkManager {
 	return &NetworkManager{
-		runtime:       runtime,
-		port:          port,
+		runtime:         runtime,
+		port:            port,
 		securityManager: NewSecurityManager(runtime),
 		networkIsolator: NewNetworkIsolator(runtime),
+		cacService:      NewCACService(runtime),
 	}
 }
 
@@ -38,10 +45,10 @@ func NewNetworkManager(runtime *Runtime, port int) *NetworkManager {
 func (n *NetworkManager) Start() error {
 	// Setup HTTP routes
 	handler := http.NewServeMux()
-	
+
 	// 健康检查
 	handler.HandleFunc("/health", n.securityMiddleware(n.healthCheck))
-	
+
 	// API路由组
 	handler.HandleFunc("/api/container/list", n.securityMiddleware(n.listContainers))
 	handler.HandleFunc("/api/container/status", n.securityMiddleware(n.getContainerStatus))
@@ -66,6 +73,23 @@ func (n *NetworkManager) Start() error {
 	handler.HandleFunc("/api/sandbox/unload-model", n.securityMiddleware(n.unloadModelInSandbox))
 	handler.HandleFunc("/api/sandbox/run-model", n.securityMiddleware(n.runModelInSandbox))
 	handler.HandleFunc("/api/sandbox/list-models", n.securityMiddleware(n.listModelsInSandbox))
+	// 舱门状态机 API 路由
+	handler.HandleFunc("/api/cac/state", n.securityMiddleware(n.getCACState))
+	handler.HandleFunc("/api/cac/close", n.securityMiddleware(n.closeCAC))
+	handler.HandleFunc("/api/cac/open", n.securityMiddleware(n.openCAC))
+	handler.HandleFunc("/api/cac/confirm", n.securityMiddleware(n.confirmCAC))
+	handler.HandleFunc("/api/cac/lock", n.securityMiddleware(n.lockCAC))
+	handler.HandleFunc("/api/cac/incubate", n.securityMiddleware(n.incubateCAC))
+	// 快照控制面路由（P3）
+	handler.HandleFunc("/api/sandbox/snapshot", n.securityMiddleware(n.snapshotRoute))
+	handler.HandleFunc("/api/sandbox/snapshot/restore", n.securityMiddleware(n.restoreSnapshot))
+	handler.HandleFunc("/api/sandbox/rollback", n.securityMiddleware(n.rollbackSnapshot))
+	handler.HandleFunc("/api/sandbox/snapshot/delete", n.securityMiddleware(n.deleteSnapshot))
+	handler.HandleFunc("/api/sandbox/snapshot/expire", n.securityMiddleware(n.expireSnapshots))
+	// 熔断控制面路由（P3）
+	handler.HandleFunc("/api/sandbox/circuit/baseline", n.securityMiddleware(n.ensureCircuitBaseline))
+	handler.HandleFunc("/api/sandbox/circuit/trip", n.securityMiddleware(n.tripCircuit))
+	handler.HandleFunc("/api/sandbox/circuit/state", n.securityMiddleware(n.getCircuitState))
 	// 令牌管理路由
 	handler.HandleFunc("/api/token/create", n.securityMiddleware(n.createToken))
 	handler.HandleFunc("/api/token/validate", n.securityMiddleware(n.validateToken))
@@ -79,19 +103,19 @@ func (n *NetworkManager) Start() error {
 	handler.HandleFunc("/api/desktop/resources", n.securityMiddleware(n.desktopGetResources))
 	handler.HandleFunc("/api/desktop/files", n.securityMiddleware(n.desktopListFiles))
 	handler.HandleFunc("/api/desktop/upload", n.securityMiddleware(n.desktopUploadFile))
-	
+
 	// 网络隔离路由
 	handler.HandleFunc("/api/network/isolate", n.securityMiddleware(n.isolateNetwork))
 	handler.HandleFunc("/api/network/unisolate", n.securityMiddleware(n.unisolateNetwork))
 	handler.HandleFunc("/api/network/config", n.securityMiddleware(n.getNetworkConfig))
-	
+
 	// 创建HTTP服务器
 	serverAddr := fmt.Sprintf(":%d", n.port)
 	n.server = &http.Server{
 		Addr:    serverAddr,
 		Handler: handler,
 	}
-	
+
 	// 启动服务器
 	fmt.Printf("ELR network service starting on port %d\n", n.port)
 	go func() {
@@ -99,7 +123,7 @@ func (n *NetworkManager) Start() error {
 			fmt.Printf("Network service error: %v\n", err)
 		}
 	}()
-	
+
 	return nil
 }
 
@@ -108,7 +132,7 @@ func (n *NetworkManager) securityMiddleware(next http.HandlerFunc) http.HandlerF
 	return func(w http.ResponseWriter, r *http.Request) {
 		// 应用CORS策略
 		n.securityManager.ApplyCORS(w)
-		
+
 		// 检查速率限制
 		clientIP := r.RemoteAddr
 		if !n.securityManager.CheckRateLimit(clientIP) {
@@ -116,13 +140,13 @@ func (n *NetworkManager) securityMiddleware(next http.HandlerFunc) http.HandlerF
 			json.NewEncoder(w).Encode(map[string]string{"error": "Rate limit exceeded"})
 			return
 		}
-		
+
 		// 处理OPTIONS请求
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
-		
+
 		// 调用下一个处理函数
 		next(w, r)
 	}
@@ -134,23 +158,23 @@ func (n *NetworkManager) isolateNetwork(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	var req struct {
 		ContainerID string `json:"container_id"`
 	}
-	
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
 		return
 	}
-	
+
 	if req.ContainerID == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Container ID is required"})
 		return
 	}
-	
+
 	// 获取容器
 	container, err := n.runtime.GetContainer(req.ContainerID)
 	if err != nil {
@@ -158,21 +182,21 @@ func (n *NetworkManager) isolateNetwork(w http.ResponseWriter, r *http.Request) 
 		json.NewEncoder(w).Encode(map[string]string{"error": "Container not found"})
 		return
 	}
-	
+
 	// 应用网络隔离
 	if err := n.networkIsolator.ApplyNetworkIsolation(container); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Failed to isolate network"})
 		return
 	}
-	
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"message": "Network isolated successfully",
+		"message":      "Network isolated successfully",
 		"container_id": container.ID,
-		"ip_address": container.IPAddress,
-		"timestamp": time.Now().Unix(),
+		"ip_address":   container.IPAddress,
+		"timestamp":    time.Now().Unix(),
 	})
 }
 
@@ -182,36 +206,36 @@ func (n *NetworkManager) unisolateNetwork(w http.ResponseWriter, r *http.Request
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	var req struct {
 		ContainerID string `json:"container_id"`
 	}
-	
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
 		return
 	}
-	
+
 	if req.ContainerID == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Container ID is required"})
 		return
 	}
-	
+
 	// 移除网络隔离
 	if err := n.networkIsolator.RemoveNetworkIsolation(req.ContainerID); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Failed to remove network isolation"})
 		return
 	}
-	
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"message": "Network isolation removed successfully",
+		"message":      "Network isolation removed successfully",
 		"container_id": req.ContainerID,
-		"timestamp": time.Now().Unix(),
+		"timestamp":    time.Now().Unix(),
 	})
 }
 
@@ -221,14 +245,14 @@ func (n *NetworkManager) getNetworkConfig(w http.ResponseWriter, r *http.Request
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	containerID := r.URL.Query().Get("container_id")
 	if containerID == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Container ID is required"})
 		return
 	}
-	
+
 	// 获取网络配置
 	config, exists := n.networkIsolator.GetNetworkConfig(containerID)
 	if !exists {
@@ -236,7 +260,7 @@ func (n *NetworkManager) getNetworkConfig(w http.ResponseWriter, r *http.Request
 		json.NewEncoder(w).Encode(map[string]string{"error": "Network config not found"})
 		return
 	}
-	
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(config)
@@ -270,19 +294,19 @@ func (n *NetworkManager) listContainers(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	containers := n.runtime.ListContainers()
-	
+
 	// Get runtime container list to check which are actually running
 	runtimeContainerList := GetRuntimeContainerList()
 	runningContainers := runtimeContainerList.ListContainers()
-	
+
 	// Create a map of running container IDs for quick lookup
 	runningContainerMap := make(map[string]bool)
 	for _, rc := range runningContainers {
 		runningContainerMap[rc.ID] = true
 	}
-	
+
 	// Prepare response with corrected status
 	type ContainerResponse struct {
 		ID      string `json:"id"`
@@ -291,19 +315,19 @@ func (n *NetworkManager) listContainers(w http.ResponseWriter, r *http.Request) 
 		Status  string `json:"status"`
 		Created string `json:"created"`
 	}
-	
+
 	var response struct {
 		Containers []ContainerResponse `json:"containers"`
 	}
-	
+
 	for _, container := range containers {
 		status := string(container.Status)
-		
+
 		// If container is not in runtime container list but persisted status is running, mark it as not running
 		if !runningContainerMap[container.ID] && container.Status == ContainerStatusRunning {
 			status = "not running (persisted as running)"
 		}
-		
+
 		response.Containers = append(response.Containers, ContainerResponse{
 			ID:      container.ID,
 			Name:    container.Name,
@@ -312,7 +336,7 @@ func (n *NetworkManager) listContainers(w http.ResponseWriter, r *http.Request) 
 			Created: container.Created.Format("2006-01-02 15:04:05"),
 		})
 	}
-	
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(response)
@@ -401,9 +425,9 @@ func (n *NetworkManager) listContainerResources(w http.ResponseWriter, r *http.R
 				"name": container.Name,
 				"pid":  container.PID,
 				"resources": map[string]interface{}{
-					"cpu":    perContainerCPU,  // Estimated CPU usage
-					"memory": perContainerMemory,  // Estimated memory usage
-					"disk":   perContainerDisk,  // Estimated disk usage
+					"cpu":    perContainerCPU,    // Estimated CPU usage
+					"memory": perContainerMemory, // Estimated memory usage
+					"disk":   perContainerDisk,   // Estimated disk usage
 				},
 			}
 			response["containers"] = append(response["containers"].([]map[string]interface{}), containerInfo)
@@ -424,24 +448,24 @@ func (n *NetworkManager) startContainer(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	// 解析请求体
 	var req struct {
 		ID string `json:"id"`
 	}
-	
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
 		return
 	}
-	
+
 	if req.ID == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Container ID is required"})
 		return
 	}
-	
+
 	// 获取容器
 	container, err := n.runtime.GetContainer(req.ID)
 	if err != nil {
@@ -449,14 +473,14 @@ func (n *NetworkManager) startContainer(w http.ResponseWriter, r *http.Request) 
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	
+
 	// 启动容器
 	if err := container.Start(); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	
+
 	// 返回成功响应
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -469,24 +493,24 @@ func (n *NetworkManager) stopContainer(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	// 解析请求体
 	var req struct {
 		ID string `json:"id"`
 	}
-	
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request body"})
 		return
 	}
-	
+
 	if req.ID == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Container ID is required"})
 		return
 	}
-	
+
 	// 获取容器
 	container, err := n.runtime.GetContainer(req.ID)
 	if err != nil {
@@ -494,14 +518,14 @@ func (n *NetworkManager) stopContainer(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	
+
 	// 停止容器
 	if err := container.Stop(); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	
+
 	// 返回成功响应
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -514,7 +538,7 @@ func (n *NetworkManager) exitRuntime(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	// 停止运行时
 	go func() {
 		// 给客户端足够的时间来接收响应
@@ -522,7 +546,7 @@ func (n *NetworkManager) exitRuntime(w http.ResponseWriter, r *http.Request) {
 		n.runtime.Stop()
 		os.Exit(0)
 	}()
-	
+
 	// 返回成功响应
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -981,23 +1005,23 @@ func (n *NetworkManager) listModels(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	
+
 	// 模拟模型列表
 	models := []map[string]interface{}{
 		{
-			"id": "elr-chat",
-			"name": "ELR Chat Model",
+			"id":      "elr-chat",
+			"name":    "ELR Chat Model",
 			"version": "1.0",
-			"type": "text",
+			"type":    "text",
 		},
 		{
-			"id": "fish-speech",
-			"name": "Fish Speech Model",
+			"id":      "fish-speech",
+			"name":    "Fish Speech Model",
 			"version": "1.0",
-			"type": "speech",
+			"type":    "speech",
 		},
 	}
-	
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(models)
@@ -1015,13 +1039,13 @@ func (n *NetworkManager) getNetworkStatus(w http.ResponseWriter, r *http.Request
 	containerNetworkStatus := make([]map[string]interface{}, 0, len(containers))
 	for _, container := range containers {
 		containerNetworkStatus = append(containerNetworkStatus, map[string]interface{}{
-			"id":               container.ID,
-			"name":             container.Name,
-			"network_enabled":  container.NetworkEnabled,
-			"network_mode":     container.NetworkMode,
-			"ip_address":       container.IPAddress,
-			"port_mappings":    container.PortMappings,
-			"status":           string(container.Status),
+			"id":              container.ID,
+			"name":            container.Name,
+			"network_enabled": container.NetworkEnabled,
+			"network_mode":    container.NetworkMode,
+			"ip_address":      container.IPAddress,
+			"port_mappings":   container.PortMappings,
+			"status":          string(container.Status),
 		})
 	}
 
@@ -1036,17 +1060,35 @@ func (n *NetworkManager) getNetworkStatus(w http.ResponseWriter, r *http.Request
 		"desktop_api": map[string]interface{}{
 			"address": fmt.Sprintf("http://localhost:%d", n.runtime.Config.Network.APIPorts.DesktopAPI),
 			"port":    n.runtime.Config.Network.APIPorts.DesktopAPI,
-			"status":  func() string { if n.runtime.Config.Network.Enable { return "running" } else { return "disabled" } }(),
+			"status": func() string {
+				if n.runtime.Config.Network.Enable {
+					return "running"
+				} else {
+					return "disabled"
+				}
+			}(),
 		},
 		"public_api": map[string]interface{}{
 			"address": fmt.Sprintf("http://localhost:%d", n.runtime.Config.Network.APIPorts.PublicAPI),
 			"port":    n.runtime.Config.Network.APIPorts.PublicAPI,
-			"status":  func() string { if n.runtime.Config.Network.Enable { return "running" } else { return "disabled" } }(),
+			"status": func() string {
+				if n.runtime.Config.Network.Enable {
+					return "running"
+				} else {
+					return "disabled"
+				}
+			}(),
 		},
 		"model_api": map[string]interface{}{
 			"address": fmt.Sprintf("http://localhost:%d/api/model", n.runtime.Config.Network.APIPorts.ModelAPI),
 			"port":    n.runtime.Config.Network.APIPorts.ModelAPI,
-			"status":  func() string { if n.runtime.Config.Network.Enable { return "running" } else { return "disabled" } }(),
+			"status": func() string {
+				if n.runtime.Config.Network.Enable {
+					return "running"
+				} else {
+					return "disabled"
+				}
+			}(),
 		},
 		"containers":      containerNetworkStatus,
 		"container_count": len(containers),
@@ -1089,8 +1131,8 @@ func (n *NetworkManager) createToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"token": token,
-		"message": "Token generated successfully",
+		"token":     token,
+		"message":   "Token generated successfully",
 		"timestamp": time.Now().Unix(),
 	})
 }
@@ -1123,8 +1165,8 @@ func (n *NetworkManager) validateToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"valid": valid,
-		"message": message,
+		"valid":     valid,
+		"message":   message,
 		"timestamp": time.Now().Unix(),
 	})
 }
@@ -1167,8 +1209,8 @@ func (n *NetworkManager) refreshToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"token": newToken,
-		"message": "Token refreshed successfully",
+		"token":     newToken,
+		"message":   "Token refreshed successfully",
 		"timestamp": time.Now().Unix(),
 	})
 }
@@ -1185,8 +1227,8 @@ func (n *NetworkManager) listTokens(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"tokens": tokens,
-		"count": len(tokens),
+		"tokens":    tokens,
+		"count":     len(tokens),
 		"timestamp": time.Now().Unix(),
 	})
 }
@@ -1223,7 +1265,7 @@ func (n *NetworkManager) revokeToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"message": "Token revoked successfully",
+		"message":   "Token revoked successfully",
 		"timestamp": time.Now().Unix(),
 	})
 }
@@ -1240,10 +1282,10 @@ func (n *NetworkManager) desktopHealthCheck(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"status": "ok",
+		"status":    "ok",
 		"timestamp": time.Now().Unix(),
-		"service": "elr-desktop-api",
-		"version": "1.0.0",
+		"service":   "elr-desktop-api",
+		"version":   "1.0.0",
 	})
 }
 
@@ -1257,10 +1299,10 @@ func (n *NetworkManager) desktopStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"status": "running",
-		"message": "ELR Desktop API服务运行正常",
-		"timestamp": time.Now().Unix(),
-		"containers": len(n.runtime.ListContainers()),
+		"status":      "running",
+		"message":     "ELR Desktop API服务运行正常",
+		"timestamp":   time.Now().Unix(),
+		"containers":  len(n.runtime.ListContainers()),
 		"api_version": "1.0.0",
 	})
 }
@@ -1278,15 +1320,15 @@ func (n *NetworkManager) desktopListContainers(w http.ResponseWriter, r *http.Re
 	}
 
 	containers := n.runtime.ListContainers()
-	
+
 	// 转换为Desktop API格式
 	var desktopContainers []map[string]interface{}
 	for _, c := range containers {
 		containerInfo := map[string]interface{}{
-			"id": c.ID,
-			"name": c.Name,
-			"image": c.Image,
-			"status": string(c.Status),
+			"id":      c.ID,
+			"name":    c.Name,
+			"image":   c.Image,
+			"status":  string(c.Status),
 			"created": c.Created.Format("2006-01-02 15:04:05"),
 		}
 		if c.Started != nil {
@@ -1313,24 +1355,24 @@ func (n *NetworkManager) desktopGetResources(w http.ResponseWriter, r *http.Requ
 	// 获取系统资源使用情况
 	resources := map[string]interface{}{
 		"memory": map[string]interface{}{
-			"total": 16 * 1024 * 1024 * 1024, // 16GB
-			"used": 4 * 1024 * 1024 * 1024,  // 4GB
-			"free": 12 * 1024 * 1024 * 1024, // 12GB
+			"total":         16 * 1024 * 1024 * 1024, // 16GB
+			"used":          4 * 1024 * 1024 * 1024,  // 4GB
+			"free":          12 * 1024 * 1024 * 1024, // 12GB
 			"usage_percent": 25.0,
 		},
 		"cpu": map[string]interface{}{
 			"usage_percent": 15.5,
-			"cores": 8,
+			"cores":         8,
 		},
 		"disk": map[string]interface{}{
-			"total": 500 * 1024 * 1024 * 1024, // 500GB
-			"used": 100 * 1024 * 1024 * 1024,  // 100GB
-			"free": 400 * 1024 * 1024 * 1024, // 400GB
+			"total":         500 * 1024 * 1024 * 1024, // 500GB
+			"used":          100 * 1024 * 1024 * 1024, // 100GB
+			"free":          400 * 1024 * 1024 * 1024, // 400GB
 			"usage_percent": 20.0,
 		},
 		"system": map[string]interface{}{
-			"platform": "windows",
-			"version": "10.0.19045",
+			"platform":  "windows",
+			"version":   "10.0.19045",
 			"timestamp": time.Now().Unix(),
 		},
 	}
@@ -1338,7 +1380,7 @@ func (n *NetworkManager) desktopGetResources(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
+		"success":   true,
 		"resources": resources,
 		"timestamp": time.Now().Unix(),
 	})
@@ -1353,7 +1395,7 @@ func (n *NetworkManager) desktopListFiles(w http.ResponseWriter, r *http.Request
 
 	// 上传目录
 	uploadDir := filepath.Join(n.runtime.Config.DataDir, "uploads")
-	
+
 	// 确保目录存在
 	if err := os.MkdirAll(uploadDir, 0755); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -1393,10 +1435,10 @@ func (n *NetworkManager) desktopListFiles(w http.ResponseWriter, r *http.Request
 			}
 
 			fileList = append(fileList, map[string]interface{}{
-				"name": file.Name(),
-				"type": fileType,
-				"size": fileInfo.Size(),
-				"path": filePath,
+				"name":    file.Name(),
+				"type":    fileType,
+				"size":    fileInfo.Size(),
+				"path":    filePath,
 				"created": fileInfo.ModTime().Unix(),
 			})
 		}
@@ -1405,8 +1447,8 @@ func (n *NetworkManager) desktopListFiles(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"files": fileList,
+		"success":   true,
+		"files":     fileList,
 		"timestamp": time.Now().Unix(),
 	})
 }
@@ -1420,7 +1462,7 @@ func (n *NetworkManager) desktopUploadFile(w http.ResponseWriter, r *http.Reques
 
 	// 上传目录
 	uploadDir := filepath.Join(n.runtime.Config.DataDir, "uploads")
-	
+
 	// 确保目录存在
 	if err := os.MkdirAll(uploadDir, 0755); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -1474,10 +1516,10 @@ func (n *NetworkManager) desktopUploadFile(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"message": fmt.Sprintf("File uploaded successfully: %s", handler.Filename),
+		"success":   true,
+		"message":   fmt.Sprintf("File uploaded successfully: %s", handler.Filename),
 		"file_type": fileType,
-		"filepath": dst,
+		"filepath":  dst,
 		"file_size": handler.Size,
 		"timestamp": time.Now().Unix(),
 	})
@@ -1513,11 +1555,11 @@ func (n *NetworkManager) listSandboxes(w http.ResponseWriter, r *http.Request) {
 						status := GetSandboxStatus(sandboxID)
 
 						sandbox := map[string]interface{}{
-							"id":          sandboxID,
-							"name":        sandboxID,
+							"id":           sandboxID,
+							"name":         sandboxID,
 							"container_id": meta["container_id"],
-							"status":      status,
-							"created_at":  meta["created_at"],
+							"status":       status,
+							"created_at":   meta["created_at"],
 						}
 						sandboxes = append(sandboxes, sandbox)
 					}
@@ -1601,11 +1643,11 @@ func (n *NetworkManager) listSandboxesByContainer(w http.ResponseWriter, r *http
 	var sandboxes []map[string]interface{}
 	for _, sandbox := range dbSandboxes {
 		sandboxes = append(sandboxes, map[string]interface{}{
-			"id":          sandbox.ID,
-			"name":        sandbox.Name,
+			"id":           sandbox.ID,
+			"name":         sandbox.Name,
 			"container_id": sandbox.ContainerID,
-			"status":      sandbox.Status,
-			"created_at":  sandbox.CreatedAt.Format(time.RFC3339),
+			"status":       sandbox.Status,
+			"created_at":   sandbox.CreatedAt.Format(time.RFC3339),
 		})
 	}
 
@@ -1677,7 +1719,7 @@ func (n *NetworkManager) listRunningSandboxesByContainer(w http.ResponseWriter, 
 		if runningSandboxIDs != nil {
 			isRunning = runningSandboxIDs[sandbox.ID]
 		}
-		
+
 		// 检查状态字段
 		status := sandbox.Status
 		if isRunning && status != "has run|running" {
@@ -1959,23 +2001,23 @@ func (n *NetworkManager) deleteSandbox(w http.ResponseWriter, r *http.Request) {
 
 // SecurityManager 安全管理器
 type SecurityManager struct {
-	runtime *Runtime
-	corsPolicy *CORSPolicy
+	runtime     *Runtime
+	corsPolicy  *CORSPolicy
 	rateLimiter *RateLimiter
 }
 
 // CORSPolicy CORS策略
 type CORSPolicy struct {
-	AllowOrigins []string
-	AllowMethods []string
-	AllowHeaders []string
+	AllowOrigins     []string
+	AllowMethods     []string
+	AllowHeaders     []string
 	AllowCredentials bool
 }
 
 // RateLimiter 速率限制器
 type RateLimiter struct {
-	limits map[string]int
-	tokens map[string]int
+	limits     map[string]int
+	tokens     map[string]int
 	timestamps map[string]time.Time
 }
 
@@ -1984,14 +2026,14 @@ func NewSecurityManager(runtime *Runtime) *SecurityManager {
 	return &SecurityManager{
 		runtime: runtime,
 		corsPolicy: &CORSPolicy{
-			AllowOrigins: []string{"*"},
-			AllowMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-			AllowHeaders: []string{"Content-Type", "Authorization"},
+			AllowOrigins:     []string{"*"},
+			AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+			AllowHeaders:     []string{"Content-Type", "Authorization"},
 			AllowCredentials: true,
 		},
 		rateLimiter: &RateLimiter{
-			limits: make(map[string]int),
-			tokens: make(map[string]int),
+			limits:     make(map[string]int),
+			tokens:     make(map[string]int),
 			timestamps: make(map[string]time.Time),
 		},
 	}
@@ -2019,12 +2061,12 @@ func (sm *SecurityManager) CheckRateLimit(ip string) bool {
 			sm.rateLimiter.timestamps[ip] = now
 		}
 	}
-	
+
 	// 每分钟最多60个请求
 	if sm.rateLimiter.tokens[ip] >= 60 {
 		return false
 	}
-	
+
 	sm.rateLimiter.tokens[ip]++
 	sm.rateLimiter.timestamps[ip] = now
 	return true
@@ -2032,25 +2074,25 @@ func (sm *SecurityManager) CheckRateLimit(ip string) bool {
 
 // NetworkIsolator 网络隔离器
 type NetworkIsolator struct {
-	runtime *Runtime
+	runtime          *Runtime
 	isolatedNetworks map[string]NetworkConfig
 }
 
 // NetworkConfig 网络配置
 type NetworkConfig struct {
-	NetworkID     string
-	ContainerID   string
-	IPAddress     string
-	Subnet        string
-	AllowedPorts  []int
-	BlockedPorts  []int
-	Enabled       bool
+	NetworkID    string
+	ContainerID  string
+	IPAddress    string
+	Subnet       string
+	AllowedPorts []int
+	BlockedPorts []int
+	Enabled      bool
 }
 
 // NewNetworkIsolator 创建网络隔离器
 func NewNetworkIsolator(runtime *Runtime) *NetworkIsolator {
 	return &NetworkIsolator{
-		runtime: runtime,
+		runtime:          runtime,
 		isolatedNetworks: make(map[string]NetworkConfig),
 	}
 }
@@ -2067,7 +2109,7 @@ func (ni *NetworkIsolator) CreateIsolatedNetwork(containerID string) (NetworkCon
 		BlockedPorts: []int{22, 3389},      // 阻止的端口
 		Enabled:      true,
 	}
-	
+
 	ni.isolatedNetworks[containerID] = config
 	return config, nil
 }
@@ -2079,11 +2121,11 @@ func (ni *NetworkIsolator) ApplyNetworkIsolation(container *Container) error {
 	if err != nil {
 		return err
 	}
-	
+
 	// 更新容器网络配置
 	container.IPAddress = config.IPAddress
 	container.NetworkEnabled = true
-	
+
 	fmt.Printf("Applied network isolation to container %s with IP %s\n", container.ID, config.IPAddress)
 	return nil
 }

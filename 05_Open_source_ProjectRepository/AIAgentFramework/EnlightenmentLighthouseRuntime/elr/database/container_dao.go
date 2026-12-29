@@ -35,10 +35,10 @@ func (dao *ContainerDAO) Create(container *Container) error {
 		id, name, image, status, isolation_type, cpu_limit, memory_limit, disk_limit,
 		network_mode, created_at, started_at, stopped_at, config, metadata
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	
+
 	configJSON := toJSON(container.Config)
 	metadataJSON := toJSON(container.Metadata)
-	
+
 	_, err := dao.Exec(query,
 		container.ID,
 		container.Name,
@@ -62,13 +62,13 @@ func (dao *ContainerDAO) GetByID(id string) (*Container, error) {
 	query := `SELECT id, name, image, status, isolation_type, cpu_limit, memory_limit, disk_limit,
 		network_mode, created_at, started_at, stopped_at, config, metadata
 		FROM containers WHERE id = ?`
-	
+
 	row := dao.QueryRow(query, id)
-	
+
 	container := &Container{}
 	var createdAt, startedAt, stoppedAt sql.NullString
 	var configJSON, metadataJSON sql.NullString
-	
+
 	err := row.Scan(
 		&container.ID,
 		&container.Name,
@@ -85,25 +85,25 @@ func (dao *ContainerDAO) GetByID(id string) (*Container, error) {
 		&configJSON,
 		&metadataJSON,
 	)
-	
+
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
 	}
-	
+
 	container.CreatedAt = parseTime(createdAt.String)
 	container.StartedAt = fromNullTime(startedAt)
 	container.StoppedAt = fromNullTime(stoppedAt)
-	
+
 	if configJSON.Valid {
 		fromJSON(configJSON.String, &container.Config)
 	}
 	if metadataJSON.Valid {
 		fromJSON(metadataJSON.String, &container.Metadata)
 	}
-	
+
 	return container, nil
 }
 
@@ -112,10 +112,10 @@ func (dao *ContainerDAO) Update(container *Container) error {
 		name = ?, image = ?, status = ?, isolation_type = ?, cpu_limit = ?, memory_limit = ?,
 		disk_limit = ?, network_mode = ?, started_at = ?, stopped_at = ?, config = ?, metadata = ?
 		WHERE id = ?`
-	
+
 	configJSON := toJSON(container.Config)
 	metadataJSON := toJSON(container.Metadata)
-	
+
 	_, err := dao.Exec(query,
 		container.Name,
 		container.Image,
@@ -162,19 +162,19 @@ func (dao *ContainerDAO) List(limit, offset int) ([]*Container, error) {
 	query := `SELECT id, name, image, status, isolation_type, cpu_limit, memory_limit, disk_limit,
 		network_mode, created_at, started_at, stopped_at, config, metadata
 		FROM containers ORDER BY created_at DESC LIMIT ? OFFSET ?`
-	
+
 	rows, err := dao.Query(query, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	
+
 	var containers []*Container
 	for rows.Next() {
 		container := &Container{}
 		var createdAt, startedAt, stoppedAt sql.NullString
 		var configJSON, metadataJSON sql.NullString
-		
+
 		err := rows.Scan(
 			&container.ID,
 			&container.Name,
@@ -194,21 +194,21 @@ func (dao *ContainerDAO) List(limit, offset int) ([]*Container, error) {
 		if err != nil {
 			return nil, err
 		}
-		
+
 		container.CreatedAt = parseTime(createdAt.String)
 		container.StartedAt = fromNullTime(startedAt)
 		container.StoppedAt = fromNullTime(stoppedAt)
-		
+
 		if configJSON.Valid {
 			fromJSON(configJSON.String, &container.Config)
 		}
 		if metadataJSON.Valid {
 			fromJSON(metadataJSON.String, &container.Metadata)
 		}
-		
+
 		containers = append(containers, container)
 	}
-	
+
 	return containers, nil
 }
 
@@ -216,19 +216,19 @@ func (dao *ContainerDAO) ListByStatus(status string) ([]*Container, error) {
 	query := `SELECT id, name, image, status, isolation_type, cpu_limit, memory_limit, disk_limit,
 		network_mode, created_at, started_at, stopped_at, config, metadata
 		FROM containers WHERE status = ? ORDER BY created_at DESC`
-	
+
 	rows, err := dao.Query(query, status)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	
+
 	var containers []*Container
 	for rows.Next() {
 		container := &Container{}
 		var createdAt, startedAt, stoppedAt sql.NullString
 		var configJSON, metadataJSON sql.NullString
-		
+
 		err := rows.Scan(
 			&container.ID,
 			&container.Name,
@@ -248,21 +248,21 @@ func (dao *ContainerDAO) ListByStatus(status string) ([]*Container, error) {
 		if err != nil {
 			return nil, err
 		}
-		
+
 		container.CreatedAt = parseTime(createdAt.String)
 		container.StartedAt = fromNullTime(startedAt)
 		container.StoppedAt = fromNullTime(stoppedAt)
-		
+
 		if configJSON.Valid {
 			fromJSON(configJSON.String, &container.Config)
 		}
 		if metadataJSON.Valid {
 			fromJSON(metadataJSON.String, &container.Metadata)
 		}
-		
+
 		containers = append(containers, container)
 	}
-	
+
 	return containers, nil
 }
 

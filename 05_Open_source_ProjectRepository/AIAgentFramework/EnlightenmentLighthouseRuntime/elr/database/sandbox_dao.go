@@ -30,9 +30,9 @@ func (dao *SandboxDAO) Create(sandbox *Sandbox) error {
 	query := `INSERT INTO sandboxes (
 		id, name, container_id, status, process_id, pipe_name, created_at, started_at, uptime, config
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	
+
 	configJSON := toJSON(sandbox.Config)
-	
+
 	_, err := dao.Exec(query,
 		sandbox.ID,
 		sandbox.Name,
@@ -51,14 +51,14 @@ func (dao *SandboxDAO) Create(sandbox *Sandbox) error {
 func (dao *SandboxDAO) GetByID(id string) (*Sandbox, error) {
 	query := `SELECT id, name, container_id, status, process_id, pipe_name, created_at, started_at, uptime, config
 		FROM sandboxes WHERE id = ?`
-	
+
 	row := dao.QueryRow(query, id)
-	
+
 	sandbox := &Sandbox{}
 	var createdAt, startedAt sql.NullString
 	var containerID, pipeName, configJSON sql.NullString
 	var processID, uptime sql.NullInt64
-	
+
 	err := row.Scan(
 		&sandbox.ID,
 		&sandbox.Name,
@@ -71,25 +71,25 @@ func (dao *SandboxDAO) GetByID(id string) (*Sandbox, error) {
 		&uptime,
 		&configJSON,
 	)
-	
+
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
 	}
-	
+
 	sandbox.ContainerID = fromNullString(containerID)
 	sandbox.ProcessID = fromNullInt64(processID)
 	sandbox.PipeName = fromNullString(pipeName)
 	sandbox.CreatedAt = parseTime(createdAt.String)
 	sandbox.StartedAt = fromNullTime(startedAt)
 	sandbox.Uptime = fromNullInt64(uptime)
-	
+
 	if configJSON.Valid {
 		fromJSON(configJSON.String, &sandbox.Config)
 	}
-	
+
 	return sandbox, nil
 }
 
@@ -97,9 +97,9 @@ func (dao *SandboxDAO) Update(sandbox *Sandbox) error {
 	query := `UPDATE sandboxes SET
 		name = ?, container_id = ?, status = ?, process_id = ?, pipe_name = ?, started_at = ?, uptime = ?, config = ?
 		WHERE id = ?`
-	
+
 	configJSON := toJSON(sandbox.Config)
-	
+
 	_, err := dao.Exec(query,
 		sandbox.Name,
 		sandbox.ContainerID,
@@ -147,20 +147,20 @@ func (dao *SandboxDAO) Delete(id string) error {
 func (dao *SandboxDAO) List(limit, offset int) ([]*Sandbox, error) {
 	query := `SELECT id, name, container_id, status, process_id, pipe_name, created_at, started_at, uptime, config
 		FROM sandboxes ORDER BY created_at DESC LIMIT ? OFFSET ?`
-	
+
 	rows, err := dao.Query(query, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	
+
 	var sandboxes []*Sandbox
 	for rows.Next() {
 		sandbox := &Sandbox{}
 		var createdAt, startedAt sql.NullString
 		var containerID, pipeName, configJSON sql.NullString
 		var processID, uptime sql.NullInt64
-		
+
 		err := rows.Scan(
 			&sandbox.ID,
 			&sandbox.Name,
@@ -176,41 +176,41 @@ func (dao *SandboxDAO) List(limit, offset int) ([]*Sandbox, error) {
 		if err != nil {
 			return nil, err
 		}
-		
+
 		sandbox.ContainerID = fromNullString(containerID)
 		sandbox.ProcessID = fromNullInt64(processID)
 		sandbox.PipeName = fromNullString(pipeName)
 		sandbox.CreatedAt = parseTime(createdAt.String)
 		sandbox.StartedAt = fromNullTime(startedAt)
 		sandbox.Uptime = fromNullInt64(uptime)
-		
+
 		if configJSON.Valid {
 			fromJSON(configJSON.String, &sandbox.Config)
 		}
-		
+
 		sandboxes = append(sandboxes, sandbox)
 	}
-	
+
 	return sandboxes, nil
 }
 
 func (dao *SandboxDAO) ListByContainer(containerID string) ([]*Sandbox, error) {
 	query := `SELECT id, name, container_id, status, process_id, pipe_name, created_at, started_at, uptime, config
 		FROM sandboxes WHERE container_id = ? ORDER BY created_at DESC`
-	
+
 	rows, err := dao.Query(query, containerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	
+
 	var sandboxes []*Sandbox
 	for rows.Next() {
 		sandbox := &Sandbox{}
 		var createdAt, startedAt sql.NullString
 		var containerIDVal, pipeName, configJSON sql.NullString
 		var processID, uptime sql.NullInt64
-		
+
 		err := rows.Scan(
 			&sandbox.ID,
 			&sandbox.Name,
@@ -226,41 +226,41 @@ func (dao *SandboxDAO) ListByContainer(containerID string) ([]*Sandbox, error) {
 		if err != nil {
 			return nil, err
 		}
-		
+
 		sandbox.ContainerID = fromNullString(containerIDVal)
 		sandbox.ProcessID = fromNullInt64(processID)
 		sandbox.PipeName = fromNullString(pipeName)
 		sandbox.CreatedAt = parseTime(createdAt.String)
 		sandbox.StartedAt = fromNullTime(startedAt)
 		sandbox.Uptime = fromNullInt64(uptime)
-		
+
 		if configJSON.Valid {
 			fromJSON(configJSON.String, &sandbox.Config)
 		}
-		
+
 		sandboxes = append(sandboxes, sandbox)
 	}
-	
+
 	return sandboxes, nil
 }
 
 func (dao *SandboxDAO) ListByStatus(status string) ([]*Sandbox, error) {
 	query := `SELECT id, name, container_id, status, process_id, pipe_name, created_at, started_at, uptime, config
 		FROM sandboxes WHERE status = ? ORDER BY created_at DESC`
-	
+
 	rows, err := dao.Query(query, status)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	
+
 	var sandboxes []*Sandbox
 	for rows.Next() {
 		sandbox := &Sandbox{}
 		var createdAt, startedAt sql.NullString
 		var containerID, pipeName, configJSON sql.NullString
 		var processID, uptime sql.NullInt64
-		
+
 		err := rows.Scan(
 			&sandbox.ID,
 			&sandbox.Name,
@@ -276,21 +276,21 @@ func (dao *SandboxDAO) ListByStatus(status string) ([]*Sandbox, error) {
 		if err != nil {
 			return nil, err
 		}
-		
+
 		sandbox.ContainerID = fromNullString(containerID)
 		sandbox.ProcessID = fromNullInt64(processID)
 		sandbox.PipeName = fromNullString(pipeName)
 		sandbox.CreatedAt = parseTime(createdAt.String)
 		sandbox.StartedAt = fromNullTime(startedAt)
 		sandbox.Uptime = fromNullInt64(uptime)
-		
+
 		if configJSON.Valid {
 			fromJSON(configJSON.String, &sandbox.Config)
 		}
-		
+
 		sandboxes = append(sandboxes, sandbox)
 	}
-	
+
 	return sandboxes, nil
 }
 
@@ -342,7 +342,7 @@ func (dao *SandboxDAO) CreateMapping(sandboxID, containerID string) error {
 
 func (dao *SandboxDAO) GetMapping(sandboxID string) (string, error) {
 	query := `SELECT container_id FROM sandbox_container_mapping WHERE sandbox_id = ?`
-	
+
 	var containerID sql.NullString
 	err := dao.QueryRow(query, sandboxID).Scan(&containerID)
 	if err != nil {
@@ -351,7 +351,7 @@ func (dao *SandboxDAO) GetMapping(sandboxID string) (string, error) {
 		}
 		return "", err
 	}
-	
+
 	return fromNullString(containerID), nil
 }
 
