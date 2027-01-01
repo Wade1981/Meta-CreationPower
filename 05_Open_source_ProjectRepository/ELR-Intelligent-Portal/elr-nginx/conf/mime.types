@@ -1,0 +1,71 @@
+# ELR-Nginx MIME 类型表（随仓库自带，避免依赖 Nginx 安装目录中的 mime.types）
+types {
+    text/html                             html htm shtml;
+
+    text/css                              css;
+    text/xml                              xml;
+    text/plain                            txt text conf def list log in ini;
+
+    text/javascript                       js mjs;
+    application/javascript                js mjs;
+    application/json                      json map;
+
+    application/xml                       xml xsl;
+    application/xml+rss                   rss;
+    application/atom+xml                  atom;
+    application/rss+xml                   rss;
+
+    application/wasm                      wasm;
+
+    image/gif                             gif;
+    image/jpeg                            jpeg jpg;
+    image/png                             png;
+    image/webp                            webp;
+    image/avif                            avif;
+    image/bmp                             bmp;
+    image/tiff                            tif tiff;
+    image/svg+xml                         svg svgz;
+    image/x-icon                          ico cur;
+    image/vnd.microsoft.icon              ico;
+
+    font/woff                             woff;
+    font/woff2                            woff2;
+    application/font-woff                 woff;
+    application/font-woff2                woff2;
+    application/vnd.ms-fontobject         eot;
+    font/ttf                              ttf;
+    font/otf                              otf;
+    application/x-font-ttf                ttf;
+    application/x-font-opentype           otf;
+
+    application/pdf                       pdf;
+    application/zip                       zip;
+    application/gzip                      gz;
+    application/x-7z-compressed           7z;
+    application/x-rar-compressed          rar;
+    application/x-tar                     tar;
+    application/vnd.ms-excel              xls;
+    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet     xlsx;
+    application/msword                    doc;
+    application/vnd.openxmlformats-officedocument.wordprocessingml.document docx;
+    application/vnd.ms-powerpoint         ppt;
+    application/vnd.openxmlformats-officedocument.presentationml.presentation pptx;
+
+    audio/mpeg                            mp3;
+    audio/ogg                             ogg oga;
+    audio/wav                             wav;
+    audio/webm                            weba;
+    audio/aac                             aac;
+
+    video/mp4                             mp4 m4v;
+    video/mpeg                            mpeg mpg;
+    video/ogg                             ogv;
+    video/webm                            webm;
+    video/quicktime                       mov;
+    video/x-msvideo                       avi;
+
+    text/vtt                              vtt;
+    text/cache-manifest                   appcache manifest;
+
+    application/octet-stream              bin exe dll deb dmg iso img msi so;
+}

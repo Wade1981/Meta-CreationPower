@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.elr</groupId>
+    <artifactId>elr-nginx</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+    <name>ELR-Nginx Autonomous Edge</name>
+    <description>
+        ELR 自研第二关边缘网关（自主可控）：TLS 终止 / 负载均衡 / 健康检查 / 访问日志 /
+        WebSocket 隧道 / 静态缓存。不依赖任何第三方 Nginx 二进制或生态。
+    </description>
+
+    <!--
+        注意：与 elr-dns / elr-gateway 保持一致，使用字面量版本号。
+        <parent> 的 <version> 不支持 ${...} 属性占位符（父 POM 需在解析属性前定位），
+        写成 ${spring.boot.version} 会导致 "Non-resolvable parent POM"。
+    -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.2.1</version>
+        <relativePath/>
+    </parent>
+
+    <properties>
+        <java.version>21</java.version>
+        <maven.compiler.source>21</maven.compiler.source>
+        <maven.compiler.target>21</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    </properties>
+
+    <dependencies>
+        <!--
+            WebFlux（内含 Reactor Netty 与 Netty）：
+            - 提供事件驱动的 HTTP/1.1 服务端与客户端
+            - 我们自主实现的是「边缘业务逻辑」：选路、健康、限流、真实 IP、缓存、日志
+            协议编解码交给经过大规模验证的 Netty，避免自研编解码引入致命缺陷。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+
+        <!-- 健康端点 /healthz 之外，额外提供指标采集能力 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

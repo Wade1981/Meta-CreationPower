@@ -1,0 +1,1011 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ELR API 网关</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/axios@1.6.2/dist/axios.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#165DFF',
+                        secondary: '#36CFFB',
+                        success: '#00B42A',
+                        warning: '#FF7D00',
+                        danger: '#F53F3F',
+                        dark: '#1D2129',
+                        light: '#F2F3F5'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .glass-effect {
+                @apply bg-white/80 backdrop-blur-md border border-white/20 shadow-lg;
+            }
+            .card-hover {
+                @apply transition-all duration-300 hover:shadow-xl hover:-translate-y-1;
+            }
+            .btn-primary {
+                @apply bg-primary text-white px-6 py-3 rounded-lg font-medium transition-all duration-300 hover:bg-primary/90 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-primary/50;
+            }
+            .btn-secondary {
+                @apply bg-white text-primary border border-primary px-6 py-3 rounded-lg font-medium transition-all duration-300 hover:bg-primary/5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary/50;
+            }
+            .input-field {
+                @apply w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all duration-300 outline-none;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-indigo-100 min-h-screen flex flex-col">
+    <!-- 导航栏 -->
+    <nav class="bg-white/90 backdrop-blur-md shadow-sm sticky top-0 z-50">
+        <div class="container mx-auto px-4 py-4 flex justify-between items-center">
+            <div class="flex items-center space-x-2">
+                <div class="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
+                    <i class="fa fa-globe text-white text-xl"></i>
+                </div>
+                <h1 class="text-xl font-bold text-dark">ELR API 网关</h1>
+            </div>
+            <div id="nav-actions">
+                <button id="login-btn" class="btn-primary">
+                    <i class="fa fa-sign-in mr-2"></i>登录
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 主内容 -->
+    <main class="flex-grow flex items-center justify-center px-4 py-12">
+        <!-- 欢迎页面 -->
+        <div id="welcome-section" class="w-full max-w-6xl mx-auto">
+            <div class="text-center mb-16">
+                <h2 class="text-[clamp(2rem,5vw,3.5rem)] font-bold text-dark mb-6">
+                    欢迎使用 <span class="text-primary">ELR API 网关</span>
+                </h2>
+                <p class="text-lg text-gray-600 max-w-2xl mx-auto">
+                    现代化的 API 网关管理系统，提供路由配置、服务管理、数据库集成等功能
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-8 mb-16">
+                <div class="glass-effect rounded-xl p-8 card-hover">
+                    <div class="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mb-6">
+                        <i class="fa fa-routes text-primary text-2xl"></i>
+                    </div>
+                    <h3 class="text-xl font-semibold mb-3">路由管理</h3>
+                    <p class="text-gray-600">配置和管理 API 路由，支持动态路由、负载均衡等高级特性</p>
+                </div>
+                <div class="glass-effect rounded-xl p-8 card-hover">
+                    <div class="w-16 h-16 bg-secondary/10 rounded-full flex items-center justify-center mb-6">
+                        <i class="fa fa-database text-secondary text-2xl"></i>
+                    </div>
+                    <h3 class="text-xl font-semibold mb-3">数据库集成</h3>
+                    <p class="text-gray-600">支持远程数据库配置，实现路由配置的持久化存储</p>
+                </div>
+                <div class="glass-effect rounded-xl p-8 card-hover">
+                    <div class="w-16 h-16 bg-success/10 rounded-full flex items-center justify-center mb-6">
+                        <i class="fa fa-shield text-success text-2xl"></i>
+                    </div>
+                    <h3 class="text-xl font-semibold mb-3">安全认证</h3>
+                    <p class="text-gray-600">基于 JWT 的身份验证，确保管理接口的安全访问</p>
+                </div>
+            </div>
+
+            <div class="glass-effect rounded-2xl p-8 max-w-2xl mx-auto">
+                <h3 class="text-2xl font-semibold mb-6 text-center">管理员登录</h3>
+                <form id="login-form" class="space-y-6">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">管理员用户名</label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 flex items-center pl-4 text-gray-400">
+                                <i class="fa fa-user"></i>
+                            </span>
+                            <input type="text" id="username" class="input-field pl-12" placeholder="请输入管理员用户名" required>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">密码</label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 flex items-center pl-4 text-gray-400">
+                                <i class="fa fa-lock"></i>
+                            </span>
+                            <input type="password" id="password" class="input-field pl-12" placeholder="请输入密码" required>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">令牌 (可选)</label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 flex items-center pl-4 text-gray-400">
+                                <i class="fa fa-key"></i>
+                            </span>
+                            <input type="text" id="token" class="input-field pl-12" placeholder="请输入令牌（如果有）">
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center">
+                            <input id="remember-me" type="checkbox" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded">
+                            <label for="remember-me" class="ml-2 block text-sm text-gray-700">
+                                记住我
+                            </label>
+                        </div>
+                        <a href="#" class="text-sm text-primary hover:text-primary/80">
+                            忘记密码？
+                        </a>
+                    </div>
+                    <div>
+                        <button type="submit" class="btn-primary w-full">
+                            <i class="fa fa-sign-in mr-2"></i>登录
+                        </button>
+                    </div>
+                </form>
+                <div class="mt-6 text-center">
+                    <p class="text-sm text-gray-600">
+                        还没有账号？ <a href="#" class="text-primary hover:text-primary/80 font-medium">联系管理员</a>
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 管理界面 -->
+        <div id="admin-section" class="w-full max-w-7xl mx-auto hidden">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <!-- 侧边栏 -->
+                <div class="lg:col-span-3 glass-effect rounded-xl p-6">
+                    <div class="flex items-center space-x-4 mb-8">
+                        <div class="w-12 h-12 bg-primary rounded-full flex items-center justify-center">
+                            <i class="fa fa-user-circle text-white text-2xl"></i>
+                        </div>
+                        <div>
+                            <h3 id="admin-name" class="font-semibold">管理员</h3>
+                            <p class="text-sm text-gray-600">Gateway Admin</p>
+                        </div>
+                    </div>
+                    <nav class="space-y-2">
+                        <a href="#" class="nav-link active flex items-center space-x-3 px-4 py-3 rounded-lg" data-section="routes">
+                            <i class="fa fa-routes text-primary"></i>
+                            <span>路由管理</span>
+                        </a>
+                        <a href="#" class="nav-link flex items-center space-x-3 px-4 py-3 rounded-lg" data-section="services">
+                            <i class="fa fa-server text-gray-600"></i>
+                            <span>服务管理</span>
+                        </a>
+                        <a href="#" class="nav-link flex items-center space-x-3 px-4 py-3 rounded-lg" data-section="database">
+                            <i class="fa fa-database text-gray-600"></i>
+                            <span>数据库配置</span>
+                        </a>
+                        <a href="#" class="nav-link flex items-center space-x-3 px-4 py-3 rounded-lg" data-section="settings">
+                            <i class="fa fa-cog text-gray-600"></i>
+                            <span>系统设置</span>
+                        </a>
+                        <a href="#" class="nav-link flex items-center space-x-3 px-4 py-3 rounded-lg" data-section="logs">
+                            <i class="fa fa-file-text text-gray-600"></i>
+                            <span>日志管理</span>
+                        </a>
+                        <div class="border-t border-gray-200 my-4"></div>
+                        <a href="#" id="logout-btn" class="flex items-center space-x-3 px-4 py-3 rounded-lg text-danger hover:bg-danger/5">
+                            <i class="fa fa-sign-out"></i>
+                            <span>退出登录</span>
+                        </a>
+                    </nav>
+                </div>
+
+                <!-- 主内容区 -->
+                <div class="lg:col-span-9 glass-effect rounded-xl p-6">
+                    <!-- 路由管理 -->
+                    <div id="routes-section" class="admin-content">
+                        <div class="flex justify-between items-center mb-6">
+                            <h2 class="text-2xl font-bold">路由管理</h2>
+                            <button id="add-route-btn" class="btn-primary">
+                                <i class="fa fa-plus mr-2"></i>添加路由
+                            </button>
+                        </div>
+
+                        <div class="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+                            <div class="p-4 border-b border-gray-200">
+                                <div class="flex items-center justify-between">
+                                    <h3 class="font-semibold">路由列表</h3>
+                                    <div class="relative">
+                                        <input type="text" id="route-search" placeholder="搜索路由..." class="input-field pl-10 py-2 w-64">
+                                        <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400">
+                                            <i class="fa fa-search"></i>
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="min-w-full divide-y divide-gray-200">
+                                    <thead class="bg-gray-50">
+                                        <tr>
+                                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                路由ID
+                                            </th>
+                                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                名称
+                                            </th>
+                                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                服务
+                                            </th>
+                                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                路径
+                                            </th>
+                                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                状态
+                                            </th>
+                                            <th scope="col" class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                操作
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="routes-table" class="bg-white divide-y divide-gray-200">
+                                        <!-- 路由数据将通过 JavaScript 动态填充 -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 服务管理 -->
+                    <div id="services-section" class="admin-content hidden">
+                        <div class="flex justify-between items-center mb-6">
+                            <h2 class="text-2xl font-bold">服务管理</h2>
+                            <button id="add-service-btn" class="btn-primary">
+                                <i class="fa fa-plus mr-2"></i>添加服务
+                            </button>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div class="glass-effect rounded-xl p-6">
+                                <h3 class="text-lg font-semibold mb-4">微服务配置</h3>
+                                <form id="service-form" class="space-y-4">
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">服务名称</label>
+                                        <input type="text" id="service-name" class="input-field" placeholder="例如：elr-user">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">服务地址</label>
+                                        <input type="text" id="service-address" class="input-field" placeholder="例如：http://user-service:8080 或 lb://elr-user">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">服务端口</label>
+                                        <input type="number" id="service-port" class="input-field" placeholder="例如：8080">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">服务描述</label>
+                                        <textarea id="service-description" class="input-field" rows="3" placeholder="服务描述"></textarea>
+                                    </div>
+                                    <button type="submit" class="btn-primary">
+                                        <i class="fa fa-save mr-2"></i>保存配置
+                                    </button>
+                                </form>
+                            </div>
+                            <div class="glass-effect rounded-xl p-6">
+                                <h3 class="text-lg font-semibold mb-4">服务列表</h3>
+                                <div id="services-list" class="space-y-4">
+                                    <!-- 服务数据将通过 JavaScript 动态填充 -->
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 数据库配置 -->
+                    <div id="database-section" class="admin-content hidden">
+                        <div class="flex justify-between items-center mb-6">
+                            <h2 class="text-2xl font-bold">数据库配置</h2>
+                            <button id="test-db-btn" class="btn-secondary">
+                                <i class="fa fa-check mr-2"></i>测试连接
+                            </button>
+                        </div>
+
+                        <div class="glass-effect rounded-xl p-6">
+                            <form id="database-form" class="space-y-6">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">数据库类型</label>
+                                        <select id="db-type" class="input-field">
+                                            <option value="mysql">MySQL</option>
+                                            <option value="postgres">PostgreSQL</option>
+                                            <option value="oracle">Oracle</option>
+                                            <option value="sqlserver">SQL Server</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">主机地址</label>
+                                        <input type="text" id="db-host" class="input-field" placeholder="例如：localhost 或 127.0.0.1">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">端口</label>
+                                        <input type="number" id="db-port" class="input-field" placeholder="例如：3306">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">数据库名称</label>
+                                        <input type="text" id="db-name" class="input-field" placeholder="例如：gateway_db">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">用户名</label>
+                                        <input type="text" id="db-username" class="input-field" placeholder="数据库用户名">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">密码</label>
+                                        <input type="password" id="db-password" class="input-field" placeholder="数据库密码">
+                                    </div>
+                                </div>
+                                <div class="flex items-center">
+                                    <input id="db-enabled" type="checkbox" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded">
+                                    <label for="db-enabled" class="ml-2 block text-sm text-gray-700">
+                                        启用远程数据库
+                                    </label>
+                                </div>
+                                <button type="submit" class="btn-primary">
+                                    <i class="fa fa-save mr-2"></i>保存配置
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- 系统设置 -->
+                    <div id="settings-section" class="admin-content hidden">
+                        <h2 class="text-2xl font-bold mb-6">系统设置</h2>
+                        <!-- 系统设置内容 -->
+                    </div>
+
+                    <!-- 日志管理 -->
+                    <div id="logs-section" class="admin-content hidden">
+                        <h2 class="text-2xl font-bold mb-6">日志管理</h2>
+                        <!-- 日志管理内容 -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 页脚 -->
+    <footer class="bg-white/90 backdrop-blur-md border-t border-gray-200 py-6">
+        <div class="container mx-auto px-4 text-center text-gray-600">
+            <p>© 2026 ELR API 网关. 保留所有权利.</p>
+        </div>
+    </footer>
+
+    <!-- 添加路由模态框 -->
+    <div id="add-route-modal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 hidden">
+        <div class="glass-effect rounded-xl p-8 max-w-2xl w-full mx-4">
+            <div class="flex justify-between items-center mb-6">
+                <h3 class="text-xl font-bold">添加新路由</h3>
+                <button id="close-modal" class="text-gray-500 hover:text-gray-700">
+                    <i class="fa fa-times text-xl"></i>
+                </button>
+            </div>
+            <form id="add-route-form" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">路由ID</label>
+                    <input type="text" id="route-id" class="input-field" placeholder="例如：user-service" required>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">路由名称</label>
+                    <input type="text" id="route-name" class="input-field" placeholder="例如：用户服务路由" required>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">目标服务</label>
+                    <input type="text" id="route-service" class="input-field" placeholder="例如：lb://elr-user" required>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">路径模式</label>
+                    <input type="text" id="route-path" class="input-field" placeholder="例如：/api/user/**" required>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">HTTP方法</label>
+                    <input type="text" id="route-methods" class="input-field" placeholder="例如：GET,POST,PUT,DELETE">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">优先级</label>
+                    <input type="number" id="route-priority" class="input-field" placeholder="例如：10">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">描述</label>
+                    <textarea id="route-description" class="input-field" rows="3" placeholder="路由描述"></textarea>
+                </div>
+                <div class="flex space-x-4">
+                    <button type="button" id="cancel-add-route" class="btn-secondary flex-1">
+                        取消
+                    </button>
+                    <button type="submit" class="btn-primary flex-1">
+                        <i class="fa fa-save mr-2"></i>保存
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        // 脚本开始执行
+        console.log('=== index.html JavaScript 开始执行 ===');
+        alert('JavaScript开始执行！');
+        
+        // 全局变量
+        let token = localStorage.getItem('gateway-token') || '';
+        let currentUser = localStorage.getItem('gateway-user') || '';
+
+        // DOM 元素
+        const welcomeSection = document.getElementById('welcome-section');
+        const adminSection = document.getElementById('admin-section');
+        const navActions = document.getElementById('nav-actions');
+        const loginForm = document.getElementById('login-form');
+        const logoutBtn = document.getElementById('logout-btn');
+        const adminName = document.getElementById('admin-name');
+        const navLinks = document.querySelectorAll('.nav-link');
+        const adminContents = document.querySelectorAll('.admin-content');
+        const addRouteBtn = document.getElementById('add-route-btn');
+        const addRouteModal = document.getElementById('add-route-modal');
+        const closeModal = document.getElementById('close-modal');
+        const cancelAddRoute = document.getElementById('cancel-add-route');
+        const addRouteForm = document.getElementById('add-route-form');
+        const routesTable = document.getElementById('routes-table');
+
+        // API 基础 URL
+        const API_BASE = 'http://localhost:8080';
+        const AUTH_BASE = 'http://localhost:8080';
+        const GATEWAY_BASE = 'http://localhost:8080/gateway';
+        
+        console.log('API基础URL设置:', {
+            API_BASE,
+            AUTH_BASE,
+            GATEWAY_BASE
+        });
+
+        // 初始化
+        function init() {
+            console.log('初始化应用...');
+            checkAuth();
+            setupEventListeners();
+            console.log('初始化完成');
+        }
+
+        // 检查认证状态
+        function checkAuth() {
+            console.log('检查认证状态...');
+            console.log('当前token:', token);
+            
+            if (token) {
+                console.log('有token，验证令牌...');
+                // 验证令牌是否有效
+                axios.get(`${AUTH_BASE}/auth/me`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                })
+                .then(response => {
+                    console.log('令牌验证响应:', response.data);
+                    if (response.data.success) {
+                        currentUser = response.data.username;
+                        localStorage.setItem('gateway-user', currentUser);
+                        console.log('令牌有效，显示管理界面');
+                        showAdminSection();
+                        loadRoutes();
+                    } else {
+                        // 令牌无效，清除本地存储
+                        console.log('令牌无效，清除存储');
+                        localStorage.removeItem('gateway-token');
+                        localStorage.removeItem('gateway-user');
+                        token = '';
+                        currentUser = '';
+                        showWelcomeSection();
+                    }
+                })
+                .catch(error => {
+                    console.error('令牌验证错误:', error);
+                    // 令牌无效，清除本地存储
+                    localStorage.removeItem('gateway-token');
+                    localStorage.removeItem('gateway-user');
+                    token = '';
+                    currentUser = '';
+                    showWelcomeSection();
+                });
+            } else {
+                console.log('无token，显示欢迎页面');
+                showWelcomeSection();
+            }
+        }
+
+        // 显示欢迎页面
+        function showWelcomeSection() {
+            welcomeSection.classList.remove('hidden');
+            adminSection.classList.add('hidden');
+            
+            if (token) {
+                // 已登录状态
+                navActions.innerHTML = `
+                    <div class="flex items-center space-x-4">
+                        <div class="text-sm text-gray-600">
+                            <span>欢迎, ${currentUser || '管理员'}</span>
+                        </div>
+                        <button id="view-token-btn" class="btn-secondary">
+                            <i class="fa fa-key mr-2"></i>查看令牌
+                        </button>
+                        <button id="logout-btn" class="btn-primary">
+                            <i class="fa fa-sign-out mr-2"></i>退出
+                        </button>
+                    </div>
+                `;
+                
+                // 隐藏登录表单
+                document.querySelector('#login-form').parentElement.classList.add('hidden');
+                
+                // 显示登录成功提示
+                const successMessage = document.createElement('div');
+                successMessage.className = 'glass-effect rounded-2xl p-8 max-w-2xl mx-auto text-center';
+                successMessage.innerHTML = `
+                    <div class="w-16 h-16 bg-success/10 rounded-full flex items-center justify-center mx-auto mb-6">
+                        <i class="fa fa-check text-success text-2xl"></i>
+                    </div>
+                    <h3 class="text-2xl font-semibold mb-4">登录成功！</h3>
+                    <p class="text-gray-600 mb-6">您已成功登录ELR API 网关管理系统</p>
+                    <div class="bg-gray-50 rounded-lg p-4 text-left mb-6">
+                        <p class="text-sm text-gray-600 mb-2"><strong>用户名:</strong> ${currentUser || '管理员'}</p>
+                        <p class="text-sm text-gray-600 mb-2"><strong>角色:</strong> 管理员</p>
+                        <p class="text-sm text-gray-600"><strong>令牌状态:</strong> 有效</p>
+                    </div>
+                    <a href="#" id="go-admin-btn" class="btn-primary inline-block">
+                        <i class="fa fa-dashboard mr-2"></i>进入管理面板
+                    </a>
+                `;
+                
+                const loginCard = document.querySelector('#login-form').parentElement;
+                loginCard.insertAdjacentElement('afterend', successMessage);
+                
+                // 绑定事件
+                document.getElementById('view-token-btn').addEventListener('click', showTokenInfo);
+                document.getElementById('logout-btn').addEventListener('click', handleLogout);
+                document.getElementById('go-admin-btn').addEventListener('click', (e) => {
+                    e.preventDefault();
+                    showAdminSection();
+                });
+            } else {
+                // 未登录状态
+                navActions.innerHTML = '<button id="login-btn" class="btn-primary"><i class="fa fa-sign-in mr-2"></i>登录</button>';
+                document.getElementById('login-btn').addEventListener('click', () => {
+                    document.getElementById('login-form').scrollIntoView({ behavior: 'smooth' });
+                });
+                
+                // 显示登录表单
+                const localLoginForm = document.querySelector('#login-form');
+                if (localLoginForm) {
+                    localLoginForm.parentElement.classList.remove('hidden');
+                    
+                    // 重新绑定登录表单事件监听器
+                    console.log('重新绑定登录表单事件监听器');
+                    localLoginForm.addEventListener('submit', handleLogin);
+                    
+                    // 重新绑定登录按钮事件监听器
+                    const localLoginButton = localLoginForm.querySelector('button[type="submit"]');
+                    if (localLoginButton) {
+                        localLoginButton.addEventListener('click', (e) => {
+                            e.preventDefault();
+                            console.log('登录按钮被点击');
+                            handleLogin(e);
+                        });
+                    }
+                }
+                
+                // 移除登录成功提示
+                const successMessage = document.querySelector('#login-form').parentElement.nextElementSibling;
+                if (successMessage && successMessage.querySelector('.fa-check')) {
+                    successMessage.remove();
+                }
+            }
+        }
+
+        // 显示管理界面
+        function showAdminSection() {
+            welcomeSection.classList.add('hidden');
+            adminSection.classList.remove('hidden');
+            navActions.innerHTML = '<button id="user-menu" class="flex items-center space-x-2 text-gray-700 hover:text-primary">
+                <span>' + (currentUser || '管理员') + '</span>
+                <i class="fa fa-caret-down"></i>
+            </button>';
+            adminName.textContent = currentUser || '管理员';
+        }
+
+        // 设置事件监听器
+        function setupEventListeners() {
+            console.log('开始设置事件监听器...');
+            
+            // 登录表单
+            if (loginForm) {
+                console.log('loginForm元素找到:', loginForm);
+                console.log('绑定登录表单submit事件');
+                loginForm.addEventListener('submit', handleLogin);
+                console.log('登录表单submit事件绑定成功');
+            } else {
+                console.log('loginForm元素未找到');
+            }
+
+            // 登录按钮（额外绑定点击事件作为备份）
+            const loginButton = document.querySelector('#login-form button[type="submit"]');
+            if (loginButton) {
+                console.log('登录按钮元素找到:', loginButton);
+                console.log('绑定登录按钮click事件');
+                loginButton.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    console.log('登录按钮被点击');
+                    handleLogin(e);
+                });
+                console.log('登录按钮click事件绑定成功');
+            } else {
+                console.log('登录按钮元素未找到');
+            }
+
+            // 退出登录
+            if (logoutBtn) {
+                logoutBtn.addEventListener('click', handleLogout);
+            }
+
+            // 导航链接
+            navLinks.forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const section = link.getAttribute('data-section');
+                    if (section) {
+                        switchSection(section);
+                    }
+                });
+            });
+
+            // 添加路由
+            addRouteBtn.addEventListener('click', () => {
+                addRouteModal.classList.remove('hidden');
+            });
+
+            // 关闭模态框
+            closeModal.addEventListener('click', () => {
+                addRouteModal.classList.add('hidden');
+            });
+
+            cancelAddRoute.addEventListener('click', () => {
+                addRouteModal.classList.add('hidden');
+            });
+
+            // 添加路由表单
+            addRouteForm.addEventListener('submit', handleAddRoute);
+
+            // 点击模态框外部关闭
+            addRouteModal.addEventListener('click', (e) => {
+                if (e.target === addRouteModal) {
+                    addRouteModal.classList.add('hidden');
+                }
+            });
+        }
+
+        // 处理登录
+        function handleLogin(e) {
+            console.log('========== handleLogin 开始 ==========');
+            console.log('事件对象:', e);
+            if (e) {
+                e.preventDefault();
+                console.log('已阻止默认提交行为');
+            }
+            console.log('开始登录流程...');
+            
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            const tokenInput = document.getElementById('token').value;
+            
+            console.log('用户名:', username);
+            console.log('密码:', password ? '已填写' : '未填写');
+            console.log('令牌输入:', tokenInput ? '已填写' : '未填写');
+            
+            if (tokenInput) {
+                // 使用令牌登录
+                console.log('使用令牌登录模式');
+                token = tokenInput;
+                localStorage.setItem('gateway-token', token);
+                localStorage.setItem('gateway-user', username);
+                currentUser = username;
+                console.log('令牌已存储，准备显示管理界面');
+                showAdminSection();
+                loadRoutes();
+                console.log('========== handleLogin 结束 ==========');
+            } else {
+                // 使用用户名密码登录
+                console.log('使用用户名密码登录模式');
+                console.log('准备发送POST请求到:', `${AUTH_BASE}/auth/login`);
+                console.log('请求数据:', { username: username, password: password });
+                
+                axios.post(`${AUTH_BASE}/auth/login`, {
+                    username: username,
+                    password: password
+                }, {
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                })
+                .then(function(response) {
+                    console.log('========== 收到响应 ==========');
+                    console.log('响应状态:', response.status);
+                    console.log('响应状态文本:', response.statusText);
+                    console.log('响应数据:', response.data);
+                    console.log('响应headers:', response.headers);
+                    
+                    if (response.data.success) {
+                        console.log('登录成功!');
+                        token = response.data.token;
+                        console.log('获取到的token:', token ? token.substring(0, 20) + '...' : '空');
+                        
+                        localStorage.setItem('gateway-token', token);
+                        localStorage.setItem('gateway-user', username);
+                        currentUser = username;
+                        
+                        console.log('准备调用showAdminSection()');
+                        showAdminSection();
+                        
+                        console.log('准备调用loadRoutes()');
+                        loadRoutes();
+                    } else {
+                        console.log('登录失败:', response.data.message);
+                        alert('登录失败: ' + response.data.message);
+                    }
+                    console.log('========== 响应处理完成 ==========');
+                })
+                .catch(function(error) {
+                    console.error('========== 请求出错 ==========');
+                    console.error('错误对象:', error);
+                    if (error.response) {
+                        console.error('响应状态:', error.response.status);
+                        console.error('响应数据:', error.response.data);
+                        console.error('响应headers:', error.response.headers);
+                        alert('登录失败: ' + (error.response.data.message || '服务器错误'));
+                    } else if (error.request) {
+                        console.error('请求已发送但没有收到响应');
+                        console.error('请求对象:', error.request);
+                        alert('登录失败，请检查网络连接');
+                    } else {
+                        console.error('请求配置错误:', error.message);
+                        alert('登录失败: ' + error.message);
+                    }
+                    console.error('========== 错误处理完成 ==========');
+                });
+            }
+        }
+
+        // 显示令牌信息
+        function showTokenInfo() {
+            // 解析令牌
+            const tokenParts = token.split('.');
+            let payload = {};
+            
+            try {
+                const payloadBase64 = tokenParts[1];
+                const payloadJson = atob(payloadBase64);
+                payload = JSON.parse(payloadJson);
+            } catch (error) {
+                console.error('解析令牌失败:', error);
+            }
+            
+            // 计算过期时间
+            const exp = payload.exp || 0;
+            const expDate = new Date(exp * 1000);
+            const now = new Date();
+            const expiresIn = Math.round((expDate - now) / 1000);
+            
+            // 创建模态框
+            const modal = document.createElement('div');
+            modal.className = 'fixed inset-0 bg-black/50 flex items-center justify-center z-50';
+            modal.innerHTML = `
+                <div class="glass-effect rounded-xl p-8 max-w-2xl w-full mx-4">
+                    <div class="flex justify-between items-center mb-6">
+                        <h3 class="text-xl font-bold">令牌信息</h3>
+                        <button class="text-gray-500 hover:text-gray-700 close-modal">
+                            <i class="fa fa-times text-xl"></i>
+                        </button>
+                    </div>
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">访问令牌</label>
+                            <div class="bg-gray-50 rounded-lg p-3 font-mono text-sm overflow-auto max-h-24">
+                                ${token}
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">过期时间</label>
+                                <p class="text-sm">${expDate.toLocaleString()}</p>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">剩余时间</label>
+                                <p class="text-sm ${expiresIn < 3600 ? 'text-danger' : 'text-gray-600'}">
+                                    ${expiresIn} 秒 (${Math.round(expiresIn / 60)} 分钟)
+                                </p>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">用户信息</label>
+                            <div class="bg-gray-50 rounded-lg p-3">
+                                <p class="text-sm mb-1"><strong>用户名:</strong> ${payload.username || currentUser || 'admin'}</p>
+                                <p class="text-sm mb-1"><strong>角色:</strong> ${payload.role || 'ADMIN'}</p>
+                                <p class="text-sm"><strong>颁发时间:</strong> ${new Date((payload.iat || 0) * 1000).toLocaleString()}</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mt-6 flex justify-end">
+                        <button class="btn-secondary close-modal">
+                            关闭
+                        </button>
+                    </div>
+                </div>
+            `;
+            
+            document.body.appendChild(modal);
+            
+            // 绑定关闭事件
+            modal.querySelectorAll('.close-modal').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.body.removeChild(modal);
+                });
+            });
+            
+            // 点击模态框外部关闭
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) {
+                    document.body.removeChild(modal);
+                }
+            });
+        }
+
+        // 处理退出登录
+        function handleLogout(e) {
+            if (e) e.preventDefault();
+            localStorage.removeItem('gateway-token');
+            localStorage.removeItem('gateway-user');
+            token = '';
+            currentUser = '';
+            showWelcomeSection();
+        }
+
+        // 切换管理界面 sections
+        function switchSection(section) {
+            // 更新导航链接状态
+            navLinks.forEach(link => {
+                link.classList.remove('active', 'bg-primary/10');
+                link.querySelector('i').classList.remove('text-primary');
+                link.querySelector('i').classList.add('text-gray-600');
+            });
+
+            const activeLink = document.querySelector(`.nav-link[data-section="${section}"]`);
+            if (activeLink) {
+                activeLink.classList.add('active', 'bg-primary/10');
+                activeLink.querySelector('i').classList.remove('text-gray-600');
+                activeLink.querySelector('i').classList.add('text-primary');
+            }
+
+            // 显示对应的内容
+            adminContents.forEach(content => {
+                content.classList.add('hidden');
+            });
+            document.getElementById(`${section}-section`).classList.remove('hidden');
+        }
+
+        // 加载路由列表
+        function loadRoutes() {
+            axios.get(`${GATEWAY_BASE}/routes`, {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            })
+            .then(response => {
+                if (response.data.success) {
+                    const routes = response.data.routes;
+                    renderRoutes(routes);
+                } else {
+                    console.error('加载路由失败:', response.data.message);
+                }
+            })
+            .catch(error => {
+                console.error('加载路由错误:', error);
+            });
+        }
+
+        // 渲染路由列表
+        function renderRoutes(routes) {
+            routesTable.innerHTML = '';
+            
+            if (routes.length === 0) {
+                routesTable.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="px-6 py-8 text-center text-gray-500">
+                            暂无路由配置
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            routes.forEach(route => {
+                const row = document.createElement('tr');
+                row.className = 'hover:bg-gray-50';
+                row.innerHTML = `
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                        ${route.routeId}
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        ${route.routeName || '-'}
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        ${route.serviceName || '-'}
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        ${route.pathPattern || '-'}
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">
+                            启用
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                        <button class="text-primary hover:text-primary/80 mr-3">
+                            <i class="fa fa-edit"></i>
+                        </button>
+                        <button class="text-danger hover:text-danger/80">
+                            <i class="fa fa-trash"></i>
+                        </button>
+                    </td>
+                `;
+                routesTable.appendChild(row);
+            });
+        }
+
+        // 处理添加路由
+        function handleAddRoute(e) {
+            e.preventDefault();
+            const routeData = {
+                routeId: document.getElementById('route-id').value,
+                routeName: document.getElementById('route-name').value,
+                serviceName: document.getElementById('route-service').value,
+                pathPattern: document.getElementById('route-path').value,
+                methodPattern: document.getElementById('route-methods').value,
+                priority: document.getElementById('route-priority').value,
+                description: document.getElementById('route-description').value
+            };
+
+            axios.post(`${GATEWAY_BASE}/routes`, routeData, {
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                }
+            })
+            .then(response => {
+                if (response.data.success) {
+                    addRouteModal.classList.add('hidden');
+                    loadRoutes();
+                    // 重置表单
+                    addRouteForm.reset();
+                } else {
+                    alert('添加路由失败: ' + response.data.message);
+                }
+            })
+            .catch(error => {
+                console.error('添加路由错误:', error);
+                alert('添加路由失败，请检查网络连接');
+            });
+        }
+
+        // 初始化应用
+        console.log('准备初始化应用');
+        window.addEventListener('DOMContentLoaded', function() {
+            console.log('DOM加载完成，开始初始化');
+            init();
+        });
+    </script>
+</body>
+</html>

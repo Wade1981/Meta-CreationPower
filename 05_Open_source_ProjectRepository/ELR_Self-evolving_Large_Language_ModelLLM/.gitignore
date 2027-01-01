@@ -1,0 +1,27 @@
+# 虚拟环境
+.venv/
+.venv-*/
+venv/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 环境变量与本机配置
+.env
+.env.*
+
+# 运行时数据库与日志
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# 运行时目录
+elr_sellm_logs/
+artifacts/
+backup/
+temp_memory/
+temp_test/
+memory/
+data/enn_weights/

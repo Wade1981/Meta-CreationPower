@@ -1,0 +1,16 @@
+# Maven / Java 构建产物
+target/
+*.class
+
+# 运行时日志与临时文件
+logs/
+temp/
+*.log
+
+# 运行时数据库文件
+*.odb
+*.odb-shm
+*.odb-wal
+
+# 本地工具元数据
+.workbuddy/

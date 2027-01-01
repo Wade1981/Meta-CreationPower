@@ -1,0 +1,54 @@
+
+{'='*60}
+模型下载指南
+{'='*60}
+
+安装完成后，请按以下步骤下载模型：
+
+{'='*60}
+方法1: 使用HuggingFace镜像（推荐）
+{'='*60}
+
+# 设置镜像环境变量
+set HF_ENDPOINT=https://hf-mirror.com
+
+# 在Windows PowerShell中：
+$env:HF_ENDPOINT="https://hf-mirror.com"
+
+# 下载模型
+git lfs install
+git clone https://hf-mirror.com/deepseek-ai/deepseek-moe-16b-int4
+
+{'='*60}
+方法2: 使用ModelScope
+{'='*60}
+
+pip install modelscope
+
+python -c "
+from modelscope.hub.snapshot_download import snapshot_download
+snapshot_download('deepseek-ai/deepseek-moe-16b-int4', cache_dir='./models')
+"
+
+{'='*60}
+方法3: 使用更小的模型（内存有限时）
+{'='*60}
+
+如果8GB内存不够，可以使用更小的模型：
+
+# Qwen-1.8B-INT4 (~2GB内存)
+git clone https://huggingface.co/Qwen/Qwen-1_8B-Chat-Int4
+
+# Phi-2-INT4 (~1.5GB内存)
+git clone https://huggingface.co/microsoft/phi-2
+
+{'='*60}
+验证模型加载
+{'='*60}
+
+python -c "
+from elr_sellm.core.llm_engine import create_llm_engine
+engine = create_llm_engine()
+result = engine.load_model('你的模型路径')
+print(result)
+"

@@ -1,0 +1,88 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>认证状态测试</title>
+    <script src="https://cdn.jsdelivr.net/npm/axios@1.6.2/dist/axios.min.js"></script>
+</head>
+<body>
+    <h1>认证状态测试</h1>
+    <div id="test-results"></div>
+    
+    <script>
+        const API_BASE = 'http://localhost:8080';
+        const AUTH_BASE = 'http://localhost:8080';
+        
+        function testAuth() {
+            const results = document.getElementById('test-results');
+            results.innerHTML = '<h2>测试结果</h2>';
+            
+            // 1. 检查 localStorage
+            const token = localStorage.getItem('gateway-token');
+            const user = localStorage.getItem('gateway-user');
+            
+            results.innerHTML += `<p><strong>localStorage token:</strong> ${token ? '存在' : '不存在'}</p>`;
+            results.innerHTML += `<p><strong>localStorage user:</strong> ${user ? user : '不存在'}</p>`;
+            
+            if (token) {
+                // 2. 测试 /auth/me
+                results.innerHTML += '<h3>测试 /auth/me</h3>';
+                
+                axios.get(`${AUTH_BASE}/auth/me`, {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                })
+                .then(response => {
+                    results.innerHTML += `<p><strong>响应状态:</strong> ${response.status}</p>`;
+                    results.innerHTML += `<p><strong>响应数据:</strong> ${JSON.stringify(response.data)}</p>`;
+                    
+                    if (response.data.success) {
+                        results.innerHTML += '<p style="color: green;">认证成功！</p>';
+                    } else {
+                        results.innerHTML += '<p style="color: red;">认证失败: ' + response.data.message + '</p>';
+                    }
+                })
+                .catch(error => {
+                    results.innerHTML += `<p style="color: red;">请求失败: ${error.message}</p>`;
+                    if (error.response) {
+                        results.innerHTML += `<p><strong>错误响应:</strong> ${JSON.stringify(error.response.data)}</p>`;
+                    }
+                });
+            } else {
+                results.innerHTML += '<p style="color: orange;">无token，跳过认证测试</p>';
+            }
+            
+            // 3. 测试登录
+            results.innerHTML += '<h3>测试登录</h3>';
+            
+            axios.post(`${AUTH_BASE}/auth/login`, {
+                username: 'admin',
+                password: 'admin123'
+            })
+            .then(response => {
+                results.innerHTML += `<p><strong>登录响应状态:</strong> ${response.status}</p>`;
+                results.innerHTML += `<p><strong>登录响应数据:</strong> ${JSON.stringify(response.data)}</p>`;
+                
+                if (response.data.success) {
+                    results.innerHTML += '<p style="color: green;">登录成功！</p>';
+                    localStorage.setItem('gateway-token', response.data.token);
+                    localStorage.setItem('gateway-user', response.data.username);
+                    results.innerHTML += '<p><strong>已存储token到localStorage</strong></p>';
+                } else {
+                    results.innerHTML += '<p style="color: red;">登录失败: ' + response.data.message + '</p>';
+                }
+            })
+            .catch(error => {
+                results.innerHTML += `<p style="color: red;">登录请求失败: ${error.message}</p>`;
+                if (error.response) {
+                    results.innerHTML += `<p><strong>错误响应:</strong> ${JSON.stringify(error.response.data)}</p>`;
+                }
+            });
+        }
+        
+        // 运行测试
+        testAuth();
+    </script>
+</body>
+</html>

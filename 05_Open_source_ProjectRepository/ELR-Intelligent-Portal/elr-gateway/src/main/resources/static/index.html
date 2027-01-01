@@ -1,0 +1,357 @@
+﻿﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ELR API 网关</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#165DFF',
+                        secondary: '#36CFFB',
+                        success: '#00B42A',
+                        warning: '#FF7D00',
+                        danger: '#F53F3F',
+                        dark: '#1D2129',
+                        light: '#F2F3F5'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .glass-effect {
+                @apply bg-white/80 backdrop-blur-md border border-white/20 shadow-lg;
+            }
+            .card-hover {
+                @apply transition-all duration-300 hover:shadow-xl hover:-translate-y-1;
+            }
+            .btn-primary {
+                @apply bg-primary text-white px-6 py-3 rounded-lg font-medium transition-all duration-300 hover:bg-primary/90 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-primary/50;
+            }
+            .btn-secondary {
+                @apply bg-white text-primary border border-primary px-6 py-3 rounded-lg font-medium transition-all duration-300 hover:bg-primary/5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary/50;
+            }
+            .input-field {
+                @apply w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all duration-300 outline-none;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-indigo-100 min-h-screen flex flex-col">
+    <!-- 导航栏 -->
+    <nav class="bg-white/90 backdrop-blur-md shadow-sm sticky top-0 z-50">
+        <div class="container mx-auto px-4 py-4 flex justify-between items-center">
+            <div class="flex items-center space-x-2">
+                <div class="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
+                    <i class="fa fa-globe text-white text-xl"></i>
+                </div>
+                <h1 class="text-xl font-bold text-dark">ELR API 网关</h1>
+            </div>
+            <div id="nav-actions">
+                <button id="login-btn-top" class="btn-primary">
+                    <i class="fa fa-sign-in mr-2"></i>登录
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 主内容 -->
+    <main class="flex-grow flex items-center justify-center px-4 py-12">
+        <!-- 欢迎页面 -->
+        <div id="welcome-section" class="w-full max-w-6xl mx-auto">
+            <div class="text-center mb-16">
+                <h2 class="text-[clamp(2rem,5vw,3.5rem)] font-bold text-dark mb-6">
+                    欢迎使用 <span class="text-primary">ELR API 网关</span>
+                </h2>
+                <p class="text-lg text-gray-600 max-w-2xl mx-auto">
+                    现代化的 API 网关管理系统，提供路由配置、服务管理、数据库集成等功能
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-8 mb-16">
+                <div class="glass-effect rounded-xl p-8 card-hover">
+                    <div class="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mb-6">
+                        <i class="fa fa-routes text-primary text-2xl"></i>
+                    </div>
+                    <h3 class="text-xl font-semibold mb-3">路由管理</h3>
+                    <p class="text-gray-600">配置和管理 API 路由，支持动态路由、负载均衡等高级特性</p>
+                </div>
+                <div class="glass-effect rounded-xl p-8 card-hover">
+                    <div class="w-16 h-16 bg-secondary/10 rounded-full flex items-center justify-center mb-6">
+                        <i class="fa fa-database text-secondary text-2xl"></i>
+                    </div>
+                    <h3 class="text-xl font-semibold mb-3">数据库集成</h3>
+                    <p class="text-gray-600">支持远程数据库配置，实现路由配置的持久化存储</p>
+                </div>
+                <div class="glass-effect rounded-xl p-8 card-hover">
+                    <div class="w-16 h-16 bg-success/10 rounded-full flex items-center justify-center mb-6">
+                        <i class="fa fa-shield text-success text-2xl"></i>
+                    </div>
+                    <h3 class="text-xl font-semibold mb-3">安全认证</h3>
+                    <p class="text-gray-600">基于 JWT 的身份验证，确保管理接口的安全访问</p>
+                </div>
+            </div>
+
+            <div class="glass-effect rounded-2xl p-8 max-w-2xl mx-auto">
+                <h3 class="text-2xl font-semibold mb-6 text-center">管理员登录</h3>
+                <form id="login-form" class="space-y-6">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">管理员用户名</label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 flex items-center pl-4 text-gray-400">
+                                <i class="fa fa-user"></i>
+                            </span>
+                            <input type="text" id="username" class="input-field pl-12" placeholder="请输入管理员用户名" required>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">密码</label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 flex items-center pl-4 text-gray-400">
+                                <i class="fa fa-lock"></i>
+                            </span>
+                            <input type="password" id="password" class="input-field pl-12" placeholder="请输入密码" required>
+                        </div>
+                        <small class="form-text text-gray-500 mt-1">默认密码: admin123</small>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">令牌 (可选)</label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 flex items-center pl-4 text-gray-400">
+                                <i class="fa fa-key"></i>
+                            </span>
+                            <input type="text" id="token" class="input-field pl-12" placeholder="请输入令牌（如果有）">
+                        </div>
+                        <small id="token-hint" class="form-text text-gray-500 mt-1">请输入管理员用户名后查看</small>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center">
+                            <input id="remember-me" type="checkbox" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded">
+                            <label for="remember-me" class="ml-2 block text-sm text-gray-700">
+                                记住我
+                            </label>
+                        </div>
+                        <a href="#" class="text-sm text-primary hover:text-primary/80">
+                            忘记密码？
+                        </a>
+                    </div>
+                    <div>
+                        <button type="submit" id="login-btn" class="btn-primary w-full">
+                            <i class="fa fa-sign-in mr-2"></i>登录
+                        </button>
+                    </div>
+                    <div id="login-message" class="message" style="display:none;"></div>
+                </form>
+                <div class="mt-6 text-center">
+                    <p class="text-sm text-gray-600">
+                        还没有账号？ <a href="#" class="text-primary hover:text-primary/80 font-medium">联系管理员</a>
+                    </p>
+                </div>
+                <div class="mt-4 text-center">
+                    <button id="clear-storage" class="text-sm text-gray-500 hover:text-primary">
+                        清除本地存储
+                    </button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 页脚 -->
+    <footer class="bg-white/90 backdrop-blur-md border-t border-gray-200 py-6">
+        <div class="container mx-auto px-4 text-center text-gray-600">
+            <p>© 2026 ELR API 网关. 保留所有权利.</p>
+        </div>
+    </footer>
+
+    <script>
+        console.log('===== ELR API 网关首页 JavaScript 开始 =====');
+
+        const loginForm = document.getElementById('login-form');
+        const loginMessage = document.getElementById('login-message');
+        const loginBtn = document.getElementById('login-btn');
+        const loginBtnTop = document.getElementById('login-btn-top');
+
+        // 登录按钮点击滚动到登录表单
+        loginBtnTop.addEventListener('click', function() {
+            document.getElementById('login-form').scrollIntoView({ behavior: 'smooth' });
+        });
+
+        // 检查是否已登录
+        // const savedToken = localStorage.getItem('gateway-token');
+        // const savedUser = localStorage.getItem('gateway-user');
+        // if (savedToken && savedUser) {
+        //     // 已登录，直接跳转到管理页面
+        //     window.location.href = '/admin.html';
+        // }
+
+        // 为用户名输入框添加失去焦点事件
+        const usernameInput = document.getElementById('username');
+        const tokenInput = document.getElementById('token');
+        const tokenHint = document.getElementById('token-hint');
+
+        if (usernameInput && tokenInput && tokenHint) {
+            usernameInput.addEventListener('blur', function(event) {
+                const username = event.target.value.trim();
+                console.log('Blur event triggered, username:', username);
+                if (username) {
+                    // 显示加载提示
+                    tokenHint.textContent = '正在查询会话状态...';
+                    tokenHint.className = 'form-text text-gray-500 mt-1';
+                    console.log('Sending session check request for username:', username);
+
+                    // 调用API查询会话状态
+                    fetch('/admin/auth/check-session', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ username: username })
+                    })
+                    .then(response => {
+                        console.log('Response received:', response);
+                        if (!response.ok) {
+                            throw new Error('HTTP error, status = ' + response.status);
+                        }
+                        return response.json();
+                    })
+                    .then(data => {
+                        console.log('API response:', data);
+                        if (data.success) {
+                            if (data.hasSession) {
+                                // 存在会话期
+                                tokenHint.textContent = '此次登录无需提供令牌';
+                                tokenHint.className = 'form-text text-green-600 mt-1';
+                                tokenInput.placeholder = '无需输入令牌';
+                            } else {
+                                // 不存在会话期
+                                tokenHint.textContent = '此次登录需要提供令牌';
+                                tokenHint.className = 'form-text text-orange-600 mt-1';
+                                tokenInput.placeholder = '请输入令牌';
+                            }
+                        } else {
+                            // 查询失败，恢复默认提示
+                            tokenHint.textContent = '请输入管理员用户名后查看';
+                            tokenHint.className = 'form-text text-gray-500 mt-1';
+                        }
+                    })
+                    .catch(error => {
+                        console.error('查询会话状态失败:', error);
+                        // 错误处理，显示错误提示
+                        tokenHint.textContent = '查询会话状态失败，请重试';
+                        tokenHint.className = 'form-text text-red-600 mt-1';
+                    });
+                } else {
+                    // 用户名为空，恢复默认提示
+                    tokenHint.textContent = '请输入管理员用户名后查看';
+                    tokenHint.className = 'form-text text-gray-500 mt-1';
+                    tokenInput.placeholder = '请输入令牌（如果有）';
+                }
+            });
+        }
+
+        // 处理登录表单提交
+        loginForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            console.log('登录表单提交');
+
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            const tokenInput = document.getElementById('token').value;
+
+            // 显示加载状态
+            loginBtn.innerHTML = '<i class="fa fa-spinner fa-spin mr-2"></i>登录中...';
+            loginBtn.disabled = true;
+            loginMessage.style.display = 'none';
+
+            // 发送登录请求
+            fetch('/admin/auth/login', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    username: username,
+                    password: password
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                console.log('收到响应:', data);
+                loginBtn.innerHTML = '<i class="fa fa-sign-in mr-2"></i>登录';
+                loginBtn.disabled = false;
+
+                if (data.success) {
+                    // 保存token
+                    localStorage.setItem('gateway-token', data.token);
+                    localStorage.setItem('gateway-user', username);
+                    localStorage.setItem('gateway-role', data.role);
+
+                    loginMessage.textContent = '登录成功！正在跳转到管理后台...';
+                    loginMessage.className = 'message success';
+                    loginMessage.style.display = 'block';
+
+                    // 延迟跳转到管理页面
+                    setTimeout(() => {
+                        window.location.href = '/admin.html';
+                    }, 1500);
+                } else {
+                    loginMessage.textContent = '登录失败: ' + (data.message || '用户名或密码错误');
+                    loginMessage.className = 'message error';
+                    loginMessage.style.display = 'block';
+                }
+            })
+            .catch(error => {
+                console.error('登录请求失败:', error);
+                loginBtn.innerHTML = '<i class="fa fa-sign-in mr-2"></i>登录';
+                loginBtn.disabled = false;
+                loginMessage.textContent = '请求失败: ' + error.message;
+                loginMessage.className = 'message error';
+                loginMessage.style.display = 'block';
+            });
+        });
+
+        // 清除本地存储按钮
+        const clearStorageBtn = document.getElementById('clear-storage');
+        if (clearStorageBtn) {
+            clearStorageBtn.addEventListener('click', function() {
+                localStorage.removeItem('gateway-token');
+                localStorage.removeItem('gateway-user');
+                localStorage.removeItem('gateway-role');
+                alert('本地存储已清除，请刷新页面重新测试');
+            });
+        }
+
+        console.log('===== 事件监听器绑定完成 =====');
+    </script>
+    <style>
+        .message {
+            margin-top: 15px;
+            padding: 12px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+    </style>
+</body>
+</html>

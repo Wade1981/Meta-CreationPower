@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.elr</groupId>
+    <artifactId>elr-dns</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+    <name>ELR-DNS Intelligent Resolution</name>
+    <description>ELR Intelligent DNS Resolution Service</description>
+
+    <!--
+        注意：<parent> 的 <version> 不支持 ${...} 属性占位符（父 POM 需要在解析属性之前就被定位），
+        历史写法 version=${spring.boot.version} 会导致 Maven 直接报
+        "Non-resolvable parent POM ... spring-boot-starter-parent:pom:${spring.boot.version}"，
+        整个模块无法构建。这里改为字面量版本号，并与 elr-gateway 保持一致。
+    -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.2.1</version>
+        <relativePath/>
+    </parent>
+
+    <properties>
+        <java.version>21</java.version>
+        <maven.compiler.source>21</maven.compiler.source>
+        <maven.compiler.target>21</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    </properties>
+
+    <dependencies>
+        <!-- Web 服务 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <!--
+            Redis：为“分布式集群分发”预留的状态外置通道。
+            默认不启用（elr.dns.store-mode=memory），仅当切换为 redis 时才真正建立连接，
+            因此 Redis 尚未部署的环境依旧可以零依赖运行。
+            用途：多节点共享 域名配置 / 服务实例 / 健康状态，并用 Redis 统一分配实例 ID。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
+        <!--
+            已移除的依赖及原因：
+            1) spring-boot-starter-data-jpa / sqlite-dialect
+               工程内没有任何 @Entity / Repository，JPA 仍会在启动时创建 EntityManagerFactory。
+               配合 application.yml 中的 SQLite 数据源，Hibernate 无法确定方言，会导致启动失败。
+            2) spring-boot-starter-security
+               工程内没有任何 SecurityFilterChain 配置。该 starter 在 classpath 上会让 Spring Security
+               自动对全部接口开启 HTTP Basic 鉴权（使用启动时随机生成的密码），
+               结果 /api/dns/** 完全不可用。若日后确需鉴权，请显式添加安全配置后再引入。
+            3) jjwt 0.9.1
+               工程内未使用；且 0.9.1 为 2018 年版本，存在已知 CVE，
+               在 Java 11+ 上还需要额外引入已移除的 JAXB。
+            4) gson
+               工程内未使用，Spring Boot 已自带 Jackson。
+        -->
+
+        <!--
+            Actuator：仅用于暴露 /actuator/health，供负载均衡器、监控与
+            第二关管理面（elr-nginx 8443）做存活/就绪探测。
+            注意：Spring Boot 3 默认只暴露 health 端点，其余端点不会对外开放。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
