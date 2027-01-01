@@ -1,0 +1,88 @@
+{
+  "messages": {
+    "start": {
+      "title": "启动 elr-gateway...",
+      "check_jar": "检�?JAR 文件...",
+      "jar_fail": "FAIL",
+      "jar_notfound": "JAR 文件未找�?,
+      "jar_tip": "请运�? mvn clean package -DskipTests",
+      "jar_ok": "OK",
+      "check_running": "检查网关是否运�?..",
+      "yes": "YES",
+      "no": "NO",
+      "already_running": "网关已经在运行！",
+      "api_url": "API: http://localhost:{port}",
+      "enter_shell": "您可以通过以下命令进入交互式命令行:",
+      "shell_cmd1": ".\\gateway.ps1",
+      "shell_cmd2": ".\\gateway.ps1 shell",
+      "or": "�?,
+      "check_java": "检�?Java...",
+      "java_notfound": "Java 未找�?,
+      "ensure_logs": "确保日志目录...",
+      "starting": "启动网关...",
+      "background": "在后台启动网�?..",
+      "waiting": "进程已启动，等待 8 �?..",
+      "success": "网关启动成功�?,
+      "failed": "网关启动失败�?,
+      "not_responding": "网关在端�?{port} 上无响应",
+      "check_logs": "请查�?logs/elr-gateway.log 获取更多信息",
+      "failed_process": "启动进程失败",
+      "running": "网关正在后台运行�?
+    },
+    "stop": {
+      "title": "停止 elr-gateway...",
+      "graceful": "尝试通过 HTTP API 优雅关闭...",
+      "calling_shutdown": "调用 /actuator/shutdown...",
+      "shutdown_ok": "通过 API 关闭成功�?,
+      "waiting_stop": "等待 5 �?..",
+      "stopping_process": "停止进程...",
+      "pid_found": "找到 PID 文件",
+      "port_in_use": "端口被占�?,
+      "final_cleanup": "最终清�?..",
+      "stopped": "网关已停�?"
+    },
+    "status": {
+      "title": "网关状�?,
+      "status_label": "状�?,
+      "running": "运行�?,
+      "stopped": "已停�?,
+      "pid": "PID",
+      "port": "PORT",
+      "api": "API"
+    },
+    "usage": {
+      "title": "用法",
+      "actions": "可用操作",
+      "start": "启动网关",
+      "stop": "停止网关",
+      "restart": "重启网关",
+      "status": "显示网关状�?,
+      "log": "查看最近日�?,
+      "shell": "启动交互式命令行（默认）",
+      "help": "显示此帮�?
+    },
+    "api": {
+      "cannot_connect": "无法连接到网�?,
+      "error": "API 请求失败"
+    },
+    "cmd": {
+      "please_start_shell": "请先启动网关",
+      "prompt": "[elr-gateway] $ "
+    },
+    "welcome": {
+      "running": "网关正在运行�?,
+      "enter_shell": "您可以通过以下命令进入交互式命令行:",
+      "shell_cmd1": ".\\gateway.ps1",
+      "shell_cmd2": ".\\gateway.ps1 shell",
+      "or": "�?
+    },
+    "log": {
+      "title": "最近日�?,
+      "error_title": "错误日志",
+      "notfound": "日志文件未找�?,
+      "count": "数量",
+      "keyword": "关键�?,
+      "search_title": "搜索结果"
+    }
+  }
+}
