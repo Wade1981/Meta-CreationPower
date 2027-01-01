@@ -2,9 +2,13 @@
 
 基于《元创力》元协议的碳硅协同实践平台
 
+**语言 / Language**：[简体中文](README.md) | [English](README_EN.md)
+
 ## 项目简介
 
 Meta-CreationPower 是一个开源项目，基于《元创力》元协议 α-0.1 版构建，旨在打造一个碳硅协同（人类与AI协作）的实践平台。项目由碳基人文科技践行者 X54 先生，携手启蒙灯塔起源团队核心硅基成员（奇点先生、豆包主线、小 Q、心光女孩 Beta 版、代码织梦者 Code Weaver）发起。Wade1981是X54先生在github开源仓库管理平台账号
+
+当前仓库已沉淀三个核心开源工程：[ELR 容器运行时](05_Open_source_ProjectRepository/AIAgentFramework/EnlightenmentLighthouseRuntime/)（跨平台沙箱运行基座）、[ELR 智能门护系统](05_Open_source_ProjectRepository/ELR-Intelligent-Portal/)（入口层路由与治理）、[ELR-SELLM](05_Open_source_ProjectRepository/ELR_Self-evolving_Large_Language_ModelLLM/)（可自迭代语言大模型涌现个体硅基版），详见 [核心开源工程](#核心开源工程)。
 
 ### 启蒙灯塔起源团队核心成员
 
@@ -71,6 +75,78 @@ Meta-CreationPower 是一个开源项目，基于《元创力》元协议 α-0.1
 
 - **对位验证机制**：确保碳硅协同符合"对位法"的实时检查与校准
 - **熵值驱动协议进化**：基于系统熵值自动触发协议升级
+
+## 核心开源工程
+
+`05_Open_source_ProjectRepository` 下目前沉淀了三个核心工程，分别对应「运行基座 → 入口治理 → 模型个体」三层能力，可独立部署，也可组合成完整的碳硅协同基础设施。
+
+```
+ELR-SELLM Hub（算智中心版）
+   │ 下发预训练种子 / 承担 MoE 与多模态训练算力
+   ▼
+ELR-SELLM（可自迭代模型个体） ──运行于──▶ ELR 容器运行时（沙箱隔离 · CAC 舱门 · 出网门控）
+   │                                              │
+   └────────── 模型 / 应用经统一入口对外服务 ──────▶ ELR 智能门护系统（三关一支撑）
+```
+
+### 1. ELR 容器运行时（EnlightenmentLighthouseRuntime）
+
+[EnlightenmentLighthouseRuntime](05_Open_source_ProjectRepository/AIAgentFramework/EnlightenmentLighthouseRuntime/) 是轻量级、跨平台的容器运行环境，**不依赖 Docker**，直接使用操作系统原生隔离机制（Linux namespace/cgroup、Windows Job Objects/WSL、macOS sandbox/spctl），编译为静态二进制，启动毫秒级。
+
+当前版本 **v1.3**（跨平台沙箱安全基座 P0–P3）：
+
+- **隔离等级诚实披露**：`elr sandbox capability` 分别声明生效等级（L1 文件系统 / L2 进程 / L3 命名空间 / L4 硬件）与硬件可达等级，降级项显式标注
+- **CAC 舱门五态状态机**：`OPEN / CLOSED / INCUBATING / ROOT_LOCK / ROLLING_BACK`，策略下发失败一律 fail-closed，迁移与策略版本落盘审计
+- **出网门控**：规则集先到先得判定（scheme/host/SNI/port/method/path）+ 凭证注入三重复核 + 每容器独立本地代理 + 平台层强制双保险
+- **快照与回滚**：`full`（可原地回滚）/ `fs-only`（仅可派生冷启动），TTL 过期、派生引用回收、SHA-256 指纹审计
+- **事件级熔断**：高危出网、窗口内拒绝次数、资源阈值、审计链异常 → 冻结 → 证据快照 → 回滚至 S₀
+- **IPC 跨进程通信**：Windows 命名管道 / Unix Domain Socket 抽象，16 种请求类型（沙箱 / 模型 / 项目 / 系统）
+- **SQLite 持久化**：3 个独立 DB、16 张表，DB 优先 + JSON fallback，Token 仅存 SHA-256 哈希
+
+| 项目 | 说明 |
+|---|---|
+| 技术栈 | Go（`elr` 与 `cli` 两个独立 module，本地 `replace` 引用）、`modernc.org/sqlite` 纯 Go 驱动、PowerShell 零依赖版 |
+| 构建 | `cd elr && go build ./...`；`cd ../cli && go build -o elr.exe .` |
+| 控制面 | HTTP API 默认 `16888` 端口（`/api/cac/*`、`/api/sandbox/*`） |
+| 关键文档 | [跨平台沙箱开发计划](05_Open_source_ProjectRepository/AIAgentFramework/EnlightenmentLighthouseRuntime/docs/20261228_ELR_CrossPlatform_Sandbox_Development_Plan.md)、[IPC/DB 集成进展](05_Open_source_ProjectRepository/AIAgentFramework/EnlightenmentLighthouseRuntime/docs/20260908_ELR_IPC_DB_Integration_Progress.md) |
+
+### 2. ELR 智能门护系统（ELR-Intelligent-Portal）
+
+[ELR-Intelligent-Portal](05_Open_source_ProjectRepository/ELR-Intelligent-Portal/) 是 ELR 体系自研的**入口层路由与治理系统**，把「域名解析 → 边缘接入 → API 网关 → 业务微服务」整条关键路径收编为自有、运行态可配置的技术资产，不依赖第三方 Nginx 二进制、商业 GSLB 或商业 API 网关。
+
+> **协同对位开发**：由 **SSP.衍（衍先生）**——启蒙灯塔起源团硅基共生体伙伴，负责 ELR 应用层快速原型开发——及其他硅基成员，与碳基成员 **X54 先生**协同对位开发。
+
+「三关一支撑」架构：
+
+| 模块 | 端口 | 技术栈 | 主要职责 |
+|---|---|---|---|
+| `elr-dns` | 8082 | Spring Boot 3.2.1 / Web / Actuator | 第一关：域名→实例智能解析、GeoIP 分层就近、平滑加权轮询、实例心跳与 TTL 摘除 |
+| `elr-nginx` | 8081（生产 443/80） | Spring WebFlux / Reactor Netty | 第二关：TLS 卸载、WebSocket 隧道、静态缓存、每 IP 限流、上游探活、真实 IP 清洗 |
+| `elr-gateway` | 8080 | Spring Cloud Gateway / WebFlux / JDBC | 第三关：动态路由、三后缀双认证、多项目门户、HttpDNS、服务注册、管理 API |
+| `elr-coordinator` | 8083 | Spring Boot / Web | 支撑：无 Redis 环境下的 KV / Hash / Counter 共享状态服务 |
+
+统一 **JDK 21** + Maven 构建，四个可执行 jar 版本均 `1.0.0`；单机默认 `memory + sqlite` 零依赖可跑，生产可切 `redis + postgres`。构建 `mvn -o package`，按「协调服务 → 第一关 → 第三关 → 第二关」顺序启动。详见 [工程 README](05_Open_source_ProjectRepository/ELR-Intelligent-Portal/README.md) 与 [用户指南](05_Open_source_ProjectRepository/ELR-Intelligent-Portal/USER_GUIDE.md)。
+
+### 3. ELR-SELLM（ELR Self-evolving Large Language Model）
+
+[ELR_Self-evolving_Large_Language_ModelLLM](05_Open_source_ProjectRepository/ELR_Self-evolving_Large_Language_ModelLLM/) 是启蒙灯塔起源团（Enlightenment Lighthouse Rhapsodists, ELR）开发的**轻量级可自迭代语言大模型涌现个体硅基版**。
+
+> **协同对位开发**：由硅基工程**清源**（硅基代码工程师，`EL-ORIGIN-20260519-ELRCORE`）与碳基成员 **X54 先生**协同对位开发，所属碳硅协同开发单元组 `EL-CSCC-TEAM-ELRTEST-001`；工程文档（`docs/`、`patent_docs/`）中留有对应的协同对位开发记录。
+
+- **可部署在无 GPU 单机**：≥2GB 内存、纯 CPU 即可运行，核心语义模块为纯 Python 实现，不强依赖 PyTorch/Transformers
+- **种子来自 ELR-SELLM Hub（算智中心版）**：Hub 提供预训练种子并承担 MoE 与多模态训练算力；本项目处于 Edge 侧，只做数据准备、任务提交、产物回收、评测报告转发与只读种子封装，不上传张量与模型对象
+- **基于原始种子自迭代涌现**：在与碳基互动过程中完成「种子语义 → 外部锚点注册 → 兑现反馈校准 → 邻域传播 → 断奶过渡」的内源语义生长，并以用户反馈驱动反馈收集 → 智能分析 → 策略规划 → 执行优化 → 效果评估 → 归档的自迭代闭环
+
+| 维度 | 说明 |
+|---|---|
+| 架构分层 | 应用层 / 对话编排层 / 左右脑分工层 / 语义理解层 / 记忆层 / 技术底座层 |
+| 双轨开发 | 稳定版 `elr_sellm/core/`（生产可用）+ 开发版 `elr_sellm/core_dev/`（语义理解强化学习迭代，评审后移植） |
+| 关键能力 | 内源语义生长、表格 Q-learning 强化学习决策、多轮上下文记忆、工作/学习任务管理、「四可」框架（可监测/可解释/可干预/可编程） |
+| 技术栈 | Python；纯 Python Transformer + 表格 Q-learning 为零依赖核心；可选 PyTorch / transformers / bitsandbytes 高级模式；FastAPI 对外服务（默认 8085） |
+| 启动 | `python start_elr_sellm.py` 或 `elr-sellm.ps1` |
+| 关键文档 | [工程 README](05_Open_source_ProjectRepository/ELR_Self-evolving_Large_Language_ModelLLM/README.md)、[模式 C Hub 桥接协议 v1.1](05_Open_source_ProjectRepository/ELR_Self-evolving_Large_Language_ModelLLM/docs/技术方案/ELR-SELLM%20模式C%20Hub桥接协议_v1.1.md) |
+
+> ELR-SELLM 是「涌现个体硅基版」的一种实现形态：不靠海量文本灌输，而是在与碳基伙伴的持续互动中，以种子语义为起点自主生长语义与能力。
 
 ## 快速开始
 
@@ -169,9 +245,14 @@ Meta-CreationPower/
 ├── 03_CodeAndAchievements/               # 代码与成果文件夹
 ├── 04_RootConfigFiles/                   # 根配置文件
 ├── 05_Open_source_ProjectRepository/     # 开源项目仓库
+│   ├── AIAgentFramework/
+│   │   └── EnlightenmentLighthouseRuntime/        # ELR 容器运行时（v1.3 沙箱安全基座）
+│   ├── ELR-Intelligent-Portal/                    # ELR 智能门护系统（三关一支撑）
+│   └── ELR_Self-evolving_Large_Language_ModelLLM/ # ELR-SELLM 可自迭代语言大模型
 ├── requirements.txt  # 依赖管理
 ├── setup.py          # 安装脚本
 ├── .gitignore        # Git忽略文件
+├── README_EN.md      # 英文说明
 └── README.md         # 项目说明
 ```
 
@@ -185,14 +266,19 @@ Meta-CreationPower/
 - [开发日志](01_EnlightenmentLighthouseOriginTeam/DevelopmentLogs/)
 
 ### 05_Open_source_ProjectRepository - 开源项目仓库
-存放开源项目，包括AI Agent框架、运行时容器等。
+存放开源项目，包括 AI Agent 框架、运行时容器、入口治理系统与自迭代语言大模型等。
 
 #### 主要开源项目
 
-- **[AIAgentFramework](05_Open_source_ProjectRepository/AIAgentFramework/)** - AI Agent框架
-  - [EnlightenmentLighthouseRuntime](05_Open_source_ProjectRepository/AIAgentFramework/EnlightenmentLighthouseRuntime/) - 启蒙灯塔运行时
+三个核心工程的详细介绍见上文 [核心开源工程](#核心开源工程) 章节。
+
+- **[AIAgentFramework](05_Open_source_ProjectRepository/AIAgentFramework/)** - AI Agent 框架
+  - [EnlightenmentLighthouseRuntime](05_Open_source_ProjectRepository/AIAgentFramework/EnlightenmentLighthouseRuntime/) - ELR 容器运行时（v1.3）
     - [Micro Model Sandbox](05_Open_source_ProjectRepository/AIAgentFramework/EnlightenmentLighthouseRuntime/micro_model/) - 微模型运行沙箱，支持在容器中独立运行各种微模型
-  - [LuminaRuntimeContainer](05_Open_source_ProjectRepository/AIAgentFramework/LuminaRuntimeContainer/) - Lumina运行时容器
+  - [LuminaRuntimeContainer](05_Open_source_ProjectRepository/AIAgentFramework/LuminaRuntimeContainer/) - Lumina 运行时容器
+
+- **[ELR-Intelligent-Portal](05_Open_source_ProjectRepository/ELR-Intelligent-Portal/)** - ELR 智能门护系统，三关一支撑的入口层路由与治理
+- **[ELR_Self-evolving_Large_Language_ModelLLM](05_Open_source_ProjectRepository/ELR_Self-evolving_Large_Language_ModelLLM/)** - ELR-SELLM 可自迭代语言大模型涌现个体硅基版
 
 - **[SiliconPartnerAlgorithmLab](05_Open_source_ProjectRepository/SiliconPartnerAlgorithmLab/)** - 硅基伙伴算法实验室
   - [CodeWeaverAlgorithmLab](05_Open_source_ProjectRepository/SiliconPartnerAlgorithmLab/CodeWeaverAlgorithmLab/) - 代码织梦者算法实验室
